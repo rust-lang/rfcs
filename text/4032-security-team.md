@@ -139,7 +139,7 @@ Generally by consensus, but via RFC for changes that impact the broader Rust pro
 
 ##### Contact Point
 
-The `seurity-chat` channel is the primary contact point. Team lead(s) are also available for direct outreach.
+The `security-chat` channel is the primary contact point. Team lead(s) are also available for direct outreach.
 
 `security@rust-lang.org` is not intended as a contact point, but relevant communications to this inbox will be routed to `security` by `security-response` reviewers. 
 
@@ -179,7 +179,7 @@ This is a marker team and does not own any work directly.
 
 ##### Contact Point
 
-The team communicates with the public via `#security-chat` or via direct outreach to the team's leads(s).
+The team communicates with the public via `#security-chat` or via direct outreach to the team's lead(s).
 
 ##### Team Membership
 Members are expected to:
@@ -371,7 +371,7 @@ Generally by consensus, but via RFC for recommendations or infrastructure change
 
 ##### Contact Point
 
-The team communicates with the public via `#security-chat` or via direct outreach to the team's leads(s).
+The team communicates with the public via `#security-chat` or via direct outreach to the team's lead(s).
 
 `security@rust-lang.org` is not intended as a contact point, but relevant communications to this inbox will be routed to `project-security` by `security-response` reviewers. 
 
@@ -393,7 +393,7 @@ Discussion in the `#security-chat` Zulip channel, with subchannels for directed 
 
 If synchronous meetings are desired, they will be announced in `#security-chat`.
 
-The team will additional publish recommendations, tooling, and other durable records, to `rustlang/project-security` on GitHub. 
+The team will additionally publish recommendations, tooling, and other durable records, to `rust-lang/project-security` on GitHub. 
 
 ### Ecosystem Security Team Charter
 [ecosystem-security-team-charter]: #ecosystem-security-team-charter
@@ -497,7 +497,7 @@ Primarily async, on Zulip, in the `#security-chat` Zulip channel. Subchannels wi
 
 Synchronous meetings are announced in `#security-chat`, with a preference for breakouts rather than full-group meetings.
 
-The team will additional publish recommendations, tooling, and other durable records, to `rustlang/ecosystem-security` on GitHub. 
+The team will additionally publish recommendations, tooling, and other durable records, to `rust-lang/ecosystem-security` on GitHub. 
 
 ## Rationale and alternatives
 [rationale-and-alternatives]: #rationale-and-alternatives
