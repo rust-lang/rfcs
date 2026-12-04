@@ -468,7 +468,8 @@ By team consensus. Broader Project decisions, for instance substantial contribut
 - Hardening of Rust Project repositories and infrastructure (Project repos/CI/publishing)
 - Reactive response to vulnerabilities in Project-owned code
 - Deciding crates.io / cargo policy or operating their systems outside delegated actions
-- Formal Project adoption of external tooling (cargo audit/vet/deny, etc.) as governed by Rustlang
+- Formal Project adoption of external tooling (cargo audit/vet/deny, etc.) as governed by the Rust Project
+- Sharing or operating the `security@rust-lang.org` inbox, which belongs to `security-response`
 
 #### Team Processes
 
