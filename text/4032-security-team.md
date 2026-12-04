@@ -190,7 +190,7 @@ New members are nominated by current members and security subteams, and approved
 
 ##### Where does this team work?
 
-Full-team communication happens in a private #security-advisors channel. Additional private channels may be created to communicate amongst a subset of the team for embargoed incident responses. Though, more commonly, embargoed communication happens in other private channels where subteams work, with certain security advisors added as needed.
+Full-team communication happens in a private #security-advisors channel. Channel history is not visible to members who join later. Additional private channels may be created to communicate amongst a subset of the team for embargoed incident responses. Though, more commonly, embargoed communication happens in other private channels where subteams work, with certain security advisors added as needed.
 
 ### Security Response Team Charter
 [security-response-team-charter]: #security-response-team-charter
