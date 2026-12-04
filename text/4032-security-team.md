@@ -62,9 +62,10 @@ To accomplish these goals, the team will consider the health of ecosystem mainta
 
 ### `security-advisors`
 
-A marker team of trusted people in a private Zulip channel, `security-advisors`. The channel allows the security subteams to loop in relevant contributors across different Rust Project teams and the broader ecosystem to advise on security responses. For instance, if there is an issue in the standard library, representatives of the `t-libs` will be in the channel to consult or to route responders to specific experts in the team.
+A marker team of trusted people in a private Zulip channel, `security-advisors`. The channel offers two things:
 
-The channel also offers an opportunity to privately seek feedback and a thumbs up on whether security measures meet Project norms and published policies. This is necessary because security efforts involve some amount of cat-and-mouse tactics where public discussion of methods undermines efficacy.
+- Private consultation from subject matter experts in case of security reports and for private security-related systems. For instance, if there is an issue in the standard library, the security subteams can consult a representative of `t-libs`, who can help route responders to specific experts in the team.
+- An opportunity to privately seek feedback and a thumbs up on whether security measures meet Project norms and published policies. See [why a private channel](#why-a-private-security-advisors-channel-rather-than-public-discussion).
 
 The pool is modeled on [`funding-advisors`](https://github.com/rust-lang/team/blob/master/teams/funding-advisors.toml).
 
@@ -161,11 +162,7 @@ Primarily the `security-chat` channel, with synchronous meetings announced in th
 
 ### security-advisors Marker Team Charter
 
-A marker team of trusted people in a private Zulip channel, `security-advisors`. The channel allows the security subteams to loop in relevant contributors across different Rust Project teams and the broader ecosystem to advise on security responses. For instance, if there is an issue in the standard library, representatives of the `t-libs` will be in the channel to consult or to route responders to specific experts in the team.
-
-The channel also offers an opportunity to privately seek feedback and a thumbs up on whether security measures meet Project norms and published policies. This is necessary because security efforts involve some amount of cat-and-mouse tactics where public discussion of methods undermines efficacy.
-
-The pool is modeled on [`funding-advisors`](https://github.com/rust-lang/team/blob/master/teams/funding-advisors.toml).
+A marker team of trusted people in a private Zulip channel, `security-advisors`. Members are representatives of other Project teams and trusted experts from the broader ecosystem. The channel provides a pool of advisors for the security subteams to consult regarding security responses and private security-related systems.
 
 #### How does this team make decisions?
 
@@ -514,7 +511,7 @@ Consolidating teams to handle already-chartered scope can re-evaluated following
 
 We could have one big team rather than a parent team for coordination and subteams. But, we want to optimize for doing work, and grouping related efforts allows higher communication bandwidth among the people working on them. Not to mention, `security-response` already exists and is working well, so we don't want to change that unnecessarily.
 
-### Why a private `security-advisors` pool rather than public discussion?
+### Why a private `security-advisors` channel rather than public discussion?
 
 Security efforts involve some amount of cat-and-mouse tactics where public discussion of methods undermines efficacy. They also involve individual people, in some cases making mistakes around security, who are not appropriate to bring into the public view. The channel allows operators to pull people into private response threads quickly, without widening an embargo to a whole team. It also offers an opportunity to privately seek feedback and a thumbs up on whether security measures meet Project norms and published policies.
 
