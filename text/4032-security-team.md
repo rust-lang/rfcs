@@ -161,7 +161,7 @@ The team reaches out to and invites new members based on internal consensus.
 
 Primarily the `security-chat` channel, with synchronous meetings announced in this channel. For extended discussions, the team uses subchannels.
 
-#### security-advisors
+### security-advisors Marker Team Charter
 
 A marker team of trusted people in a private Zulip channel, `security-advisors`. The channel allows the security subteams to loop in relevant contributors across different Rust Project teams and the broader ecosystem to advise on security responses. For instance, if there is an issue in the standard library, representatives of the `t-libs` will be in the channel to consult or to route responders to specific experts in the team.
 
