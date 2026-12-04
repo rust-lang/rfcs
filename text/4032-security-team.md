@@ -40,8 +40,6 @@ This group also would author RFCs proposing major shifts in charters, as needed,
 
 Triage and respond to incoming vulnerability reports for the Rust Project, coordinate the development and disclosure of fixes, and maintain the Project's ability to respond to security incidents in a timely, confidential, and trustworthy manner. It handles reports that arrive at `security@rust-lang.org` and drives them to resolution and public disclosure.
 
-The primary contact point for this team is the `security@rust-lang.org` inbox, shared with trusted members of `ecosystem-security`.
-
 The team is *not* responsible for work around forward security posture. It is largely not responsible for responding to vulnerabilities on ecosystem crates, besides ones owned directly by the Rust Project. Those are the scope of the sibling `project-security` and `ecosystem-security` teams under the `security` umbrella.
 
 ### `project-security`
@@ -58,7 +56,7 @@ Improve the security posture of the wider Rust ecosystem, including crates publi
 
 This spans proactive work (tooling, detection, information feeds, community guidance) and response work (coordinating action on malicious or vulnerable crates).
 
-The primary contact point for this team for ecosystem-scope response work is the `security@rustlang.org` inbox, shared with `security-response`.
+The team will additionally define a contact point for ecosystem security reports following this RFC.
 
 To accomplish these goals, the team will consider the health of ecosystem maintainers and burn-out avoidance both of team members and ecosystem maintainers as a key strategic consideration in all approaches.
 
@@ -143,7 +141,7 @@ Generally by consensus, but via RFC for changes that impact the broader Rust pro
 
 The `seurity-chat` channel is the primary contact point. Team lead(s) are also available for direct outreach.
 
-`security@rustlang.org` is not intended as a contact point, but relevant communications to this inbox will be routed to `security` by `security-response` and `ecosystem-security` reviewers. 
+`security@rust-lang.org` is not intended as a contact point, but relevant communications to this inbox will be routed to `security` by `security-response` reviewers. 
 
 ##### Team Membership
 
@@ -232,8 +230,11 @@ The team does NOT decide the actual fixes to vulnerabilities. It also does not o
 
 ##### Responsible for work
 
-- Monitoring and triaging the `security@rust-lang.org` inbox (including decrypting GPG-encrypted reports).
-- Flagging `security@rust-lang.org` reports related to ecosystem incidents for `ecosystem-security` processes.
+- Operating a reporting pathway for Project security issues:
+  - Monitoring and triaging incoming Project security reports.
+  - Documenting how to file reports for the public.
+  - Access scoping within the team, including for any encryption keys.
+  - Policies around routing ecosystem-scoped reports to `ecosystem-security`.
 - Setting up per-incident private Zulip streams when a fix is deemed actionable
 - Coordinating remediation, arranging point releases, and distributing any signed patchfiles
 - Authoring and publishing advisories and announcements across the required channels
@@ -372,7 +373,7 @@ Generally by consensus, but via RFC for recommendations or infrastructure change
 
 The team communicates with the public via `#security-chat` or via direct outreach to the team's leads(s).
 
-`security@rustlang.org` is not intended as a contact point, but relevant communications to this inbox will be routed to `project-security` by `security-response` and `ecosystem-security` reviewers. 
+`security@rust-lang.org` is not intended as a contact point, but relevant communications to this inbox will be routed to `project-security` by `security-response` reviewers. 
 
 ##### Team Membership
 
@@ -437,9 +438,12 @@ The team members do the work of:
 - Building and running detection/scanning/mitigation systems to reduce the incidence of malware on crates.io.
 - Producing consumer-facing security tooling/guidance (e.g. nicer GitHub Actions around cargo audit/deny/vet-style checks)
     - Note that formal Project adoption of external tools is a separate proposal.
-- Monitoring and triaging the `security@rust-lang.org` inbox (including decrypting GPG-encrypted reports).
-  - Flagging `security@rust-lang.org` reports related to Project incidents for `security-response` processes.
-  - This is a desired state, but `security-response` will initially be responsible for this work, until `ecosystem-security` as the process, capacity, and trust model to handle it.
+- Operating a reporting pathway for ecosystem security issues:
+  - Monitoring and triaging incoming ecosystem security reports.
+  - Documenting how to file reports for the public.
+  - Access scoping within the team, including for any encryption keys.
+  - Policies around routing Project-scoped reports to `security-response`.
+  - This is a desired state, but `security-response` will initially be responsible for this work, until `ecosystem-security` has the process, capacity, and trust model to handle it.
 
 
 ##### Consulted for input
@@ -473,7 +477,7 @@ By team consensus. Broader Project decisions, for instance substantial contribut
 
 General discussion happens in the `#security-chat` Zulip channel. The team lead(s) are also available for direct contact.
 
-Ecosystem-scoped security reports requiring a reactive response are routed to `security@rustlang.org`. This inbox is shared with `security-response`, with coordination across groups to ensure that the relevant team is driving actionable reports.
+Ecosystem-scoped security reports requiring a reactive response are routed to `ecosystem-security` using a yet-to-be-defined pathway.
 
 ##### Team Membership
 
