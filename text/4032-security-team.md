@@ -176,13 +176,15 @@ This is a marker team and does not own any work directly.
 
 ##### Contact Point
 
-The team communicates with the public via `#security-chat` or via direct outreach to the team's lead(s).
+The team communicates with the public via `#security-chat` or via direct outreach to the `security` team.
 
 ##### Team Membership
+
 Members are expected to:
 
-- Represent their subteam's status and needs in coordination, and carry information back.
-- Help route interested contributors and surface cross-cutting needs.
+- Be available to be consulted on security responses relevant to their area of expertise.
+- Be available to offer feedback on proposed private security systems.
+- Route responders to specific experts in their team.
 
 ##### How is team membership managed?
 
