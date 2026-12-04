@@ -188,7 +188,7 @@ Members are expected to:
 
 ##### How is team membership managed?
 
-New members are nominated by current members and security subteams, and approved by the team's lead(s).
+New members are nominated by current members and security subteams, and approved by the `security` team. Members are removed when they leave the team they represent, or after 12 months without interaction in the channel. The `security` team applies these rules.
 
 ##### Where does this team work?
 
@@ -515,7 +515,7 @@ We could have one big team rather than a parent team for coordination and subtea
 
 ### Why a private `security-advisors` channel rather than public discussion?
 
-Security efforts involve some amount of cat-and-mouse tactics where public discussion of methods undermines efficacy. They also involve individual people, in some cases making mistakes around security, who are not appropriate to bring into the public view. The channel allows operators to pull people into private response threads quickly, without widening an embargo to a whole team. It also offers an opportunity to privately seek feedback and a thumbs up on whether security measures meet Project norms and published policies.
+Security efforts involve some amount of cat-and-mouse tactics where public discussion of methods undermines efficacy. They also involve individual people, in some cases making mistakes around security, who are not appropriate to bring into the public view. The channel allows operators to pull people into private response threads quickly, without widening an embargo to a whole team. Feedback on whether proposed security measures meet Project norms and policies also sometimes belongs in private, because the proposals describe methods that public discussion would undermine.
 
 ### Why `launching-pad` rather than a top-level team?
 
