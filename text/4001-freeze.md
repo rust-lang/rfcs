@@ -10,7 +10,7 @@ uninitialized values into initialized but arbitrary values:
 
 ```rust
 impl<T> MaybeUninit<T> {
-    const fn freeze(self) -> MaybeUninit<T>;
+    const fn frozen(self) -> MaybeUninit<T>;
 }
 ```
 
@@ -50,7 +50,7 @@ possible to implement something like `Atomic<(u8, u16)>` by using `Atomic<i32>` 
 Similarly, it is not possible to debug-print the raw byte representation of some arbitrary type, as
 there may be padding in unknown places.
 
-With a "freeze" operation, all these things become possible as regular Rust crates.
+With a "frozen" operation, all these things become possible as regular Rust crates.
 
 ### Use case 2: Out-of-bounds reads
 
@@ -60,7 +60,7 @@ SIMD operations on a vector that was loaded this way, and simply ignore the out-
 the end. However, this is not possible in Rust: the `undef` value makes it impossible to turn the
 value into a SIMD type.
 
-With a "freeze" operation, such a conversion becomes possible, so one can perform regular SIMD
+With a "frozen" operation, such a conversion becomes possible, so one can perform regular SIMD
 operations on such a speculatively loaded value.
 
 [spec-load]: https://github.com/llvm/llvm-project/pull/179642
@@ -126,9 +126,9 @@ of individual bits, and if the program uses LTO, the LLVM IR from C and Rust
 will be linked and optimized together, which will lead to undefined behavior on
 the LLVM level.
 
-#### Solution with `freeze`
+#### Solution with `frozen`
 
-Using `freeze()`, it is possible to implement the bitfields in a sound way:
+Using `frozen()`, it is possible to implement the bitfields in a sound way:
 
 ```rust
 #[repr(C, align(4))]
@@ -138,8 +138,8 @@ struct Order {
 
 impl Order {
     fn qty(&self) -> i32 {
-        let byte_1 = unsafe { self.bitfield[1].freeze().assume_init() };
-        let byte_2 = unsafe { self.bitfield[2].freeze().assume_init() };
+        let byte_1 = unsafe { self.bitfield[1].frozen().assume_init() };
+        let byte_2 = unsafe { self.bitfield[2].frozen().assume_init() };
         ((byte_1 & 0xc0) >> 6) as i32 | ((byte_2 & 0x1f) << 2) as i32
     }
 }
@@ -169,37 +169,37 @@ The proposal is to add this function into the standard library:
 
 ```rust
 impl<T> MaybeUninit<T> {
-    const fn freeze(self) -> MaybeUninit<T>;
+    const fn frozen(self) -> MaybeUninit<T>;
 }
 ```
 
-The `freeze()` function replaces all uninitialized bytes in `self` with arbitrary
+The `frozen()` function replaces all uninitialized bytes in `self` with arbitrary
 (non-deterministically chosen) provenance-free initialized bytes, and it keeps initialized bytes
-unchanged. The return value of `freeze` is also a `MaybeUninit<T>`, because even if all the bytes
+unchanged. The return value of `frozen` is also a `MaybeUninit<T>`, because even if all the bytes
 are initialized, it does not mean that the bit pattern can be interpreted as a valid value of type
 `T`.
 
-In practice, the `MaybeUninit::freeze()` call will usually be immediately
+In practice, the `MaybeUninit::frozen()` call will usually be immediately
 followed by `MaybeUninit::assume_init()`, which will reinterpret the bytes as a
 value of type `T`. For integers and floats this is always sound, because every
 bit pattern is a valid value of these types.
 
-Multiple calls of the `freeze()` function on copies of the same value may return different
+Multiple calls of the `frozen()` function on copies of the same value may return different
 values of the uninitialized bytes. This means that we can't use this function to
 turn a slice of uninitialized memory `&[MaybeUninit<u8>]` into a slice of
 initialized memory `&[u8]` without actually writing initialized values into the
 memory.
 
 If `T` contains any padding bytes, they are immediately turned into
-uninitialized bytes when the `MaybeUninit<T>` is returned from `freeze()`.
+uninitialized bytes when the `MaybeUninit<T>` is returned from `frozen()`.
 
 ### Implementation
 
-The `freeze()` function will be implemented in terms of a `freeze()` intrinsic
+The `frozen()` function will be implemented in terms of a `frozen()` intrinsic
 added to the compiler:
 
 ```rust
-fn freeze<T>(input: MaybeUninit<T>) -> MaybeUninit<T>;
+fn frozen<T>(input: MaybeUninit<T>) -> MaybeUninit<T>;
 ```
 
 This intrinsic will have to be implemented in each codegen backend separately.
@@ -208,11 +208,11 @@ This intrinsic will have to be implemented in each codegen backend separately.
 
 LLVM has a `freeze` instruction that we mostly just have to expose.
 For small types, which are represented as a single LLVM scalar or a pair of
-scalars, the `freeze()` intrinsic can be directly translated to an LLVM `freeze` instruction.
+scalars, the `frozen()` intrinsic can be directly translated to an LLVM `freeze` instruction.
 
 However, values of non-scalar types, such as `MaybeUninit<[u8; 1000]>` are not
 represented as values in LLVM registers, but are stored in memory and passed as
-pointers, even if they are passed by-value in Rust. To implement the `freeze()`
+pointers, even if they are passed by-value in Rust. To implement the `frozen()`
 intrinsic for these types, we need an operation that reads bytes from the source
 memory location, freezes them, and writes them into the target memory location.
 
@@ -234,7 +234,7 @@ call to a function that performs the freezing copy.
 #### Cranelift
 
 Cranelift does not have any notion of undefined values in the IR registers; in
-effect, all values loaded from memory are frozen. This means that the `freeze()`
+effect, all values loaded from memory are frozen. This means that the `frozen()`
 intrinsic is an identity function: it translates to a no-op for types that are
 represented as Cranelift scalars, and to a `memcpy` for types which are passed
 in memory.
@@ -245,7 +245,7 @@ To be determined.
 
 #### Const eval/Miri
 
-The `freeze` intrinsic also needs to be implemented for constant evaluation
+The `frozen` intrinsic also needs to be implemented for constant evaluation
 (consteval) and inside Miri.
 
 In Miri, uninitialized bytes will be replaced by pseudo-random value, matching the treatment
@@ -269,7 +269,7 @@ operations during consteval, such as the sign of the NaN returned from `0.0 / 0.
 
 [ralfj-saying]: https://github.com/rust-lang/rfcs/pull/3605#issuecomment-2050472692
 
-The biggest disadvantage of adding the `freeze` operation is that **a pure Rust
+The biggest disadvantage of adding the `frozen` operation is that **a pure Rust
 program can leak a secret that was previously stored in the uninitialized memory
 without triggering UB**.
 
@@ -279,10 +279,10 @@ or FFI, or it triggers UB if done from `unsafe` Rust, and there is a strong
 community norm against causing UB (at least in libraries), and powerful tools
 for detecting it (Miri, Valgrind, ...).
 
-Once the `freeze` operation is added to the language, sound Rust code can leak
+Once the `frozen` operation is added to the language, sound Rust code can leak
 contents of uninitialized memory without using inline assembly or FFI and
 without triggering UB, so neither the norm against UB nor the tooling will
-protect against it. This is especially insiduous, because any `freeze` in the
+protect against it. This is especially insiduous, because any `frozen` in the
 whole program can realistically leak any secret processed by the program.
 
 There has been a proposal in 2015 to [disallow reading from uninitialized
@@ -296,21 +296,21 @@ leak secrets in sound programs, it is already not enough to rely on the non-UB c
 Rust ecosystem. Inline assembly in fact is [already documented][asm-freeze] to have freeze-like
 behavior for non-input registers. Ultimately, leaking secrets is just one of many bugs that a sound
 Rust program can have, and UB is arguably not the right tool to reduce the chance of such bugs
-slipping into production. `freeze` is a power tool, dangerous to use when held incorrectly, but Rust
+slipping into production. `frozen` is a power tool, dangerous to use when held incorrectly, but Rust
 generally does not shy back from empowering users to use power tools. We do our best to aid people
 in using them correctly, but we don't lock them away.
 
 [asm-freeze]: https://doc.rust-lang.org/reference/inline-assembly.html#r-asm.rules.reg-not-input
 
-In that spirit, the documentation of `freeze` should clearly describe the risk associated with this
-operation. It should set down clear expectations for how downstream APIs should use `freeze`: either
-the API ensures that no secrets actually get leaked, as the values chosen by `freeze` cannot be
+In that spirit, the documentation of `frozen` should clearly describe the risk associated with this
+operation. It should set down clear expectations for how downstream APIs should use `frozen`: either
+the API ensures that no secrets actually get leaked, as the values chosen by `frozen` cannot be
 observed from the outside, or it should have loud and clear warnings informing users of the API
 about the risk of leaking secrets.
 
 ### False positives in Valgrind
 
-The `freeze` operation does not compile to any machine code, so memory debuggers
+The `frozen` operation does not compile to any machine code, so memory debuggers
 like Valgrind won't see that an uninitialized value that the program loaded from
 memory has been frozen, so they will report an error if the value is then used.
 This may cause a large number of false positives in sound Rust programs.
@@ -319,7 +319,7 @@ It is possible to ask Valgrind to treat a range of memory as initialized by
 using the [`VALGRIND_MAKE_MEM_DEFINED`][valgrind-mmd] client request; these
 requests are encoded as a specific sequence of instructions which does nothing
 on a real CPU, but which is recognized by Valgrind and handled as "magic". It
-would be possible to include these instructions inside the `freeze()` function
+would be possible to include these instructions inside the `frozen()` function
 if the standard library is compiled with a certain flag, however it is not clear
 whether Rust should include support for Valgrind inside the standard library.
 
@@ -328,10 +328,10 @@ whether Rust should include support for Valgrind inside the standard library.
 ## Rationale and alternative designs
 [rationale-and-alternative-designs]: #rationale-and-alternative-designs
 
-The `freeze()` function proposed in this RFC has this shape:
+The `frozen()` function proposed in this RFC has this shape:
 
 ```rust
-fn freeze<T>(input: MaybeUninit<T>) -> MaybeUninit<T>;
+fn frozen<T>(input: MaybeUninit<T>) -> MaybeUninit<T>;
 ```
 
 In particular:
@@ -347,18 +347,18 @@ with alternative proposals.
 
 One might be tempted to make the operation `unsafe`, to indicate that it is dangerous.
 However, `unsafe` is strictly reserved for operations that can cause undefined behavior.
-And `freeze` on its own cannot cause UB. So ultimately, `freeze` should be safe for the
+And `frozen` on its own cannot cause UB. So ultimately, `frozen` should be safe for the
 same reason that `MaybeUninit::uninit()` is safe, or that making a raw pointer is safe:
 you can't actually do anything unsafe with it without unsafe code elsewhere in the program.
 
-### Read + freeze
+### Read + `frozen`
 
 One alternative is to read the input from a reference or a pointer, instead of
 taking the input by value:
 
 ```rust
-fn freeze<T>(input: &MaybeUninit<T>) -> MaybeUninit<T>;
-fn read_freeze<T>(ptr: *const T) -> T;
+fn frozen<T>(input: &MaybeUninit<T>) -> MaybeUninit<T>;
+fn read_frozen<T>(ptr: *const T) -> T;
 ```
 
 The first disadvantage is that `MaybeUninit<T>` is `Copy` only if `T` is also
@@ -372,15 +372,15 @@ make it slightly harder for LLVM to optimize the code.
 
 ### Freeze into `T`
 
-Instead of returning a `MaybeUninit<T>`, the `freeze()` function can return `T`.
+Instead of returning a `MaybeUninit<T>`, the `frozen()` function can return `T`.
 This is only valid if any bit pattern that can be produced by the freezing forms
 a valid value of `T`; this can be either enforced with a trait bound (like
 [`AnyBitPattern`][trait-any-bit-pattern] from `bytemuck`) or by making the
-`freeze()` function `unsafe` and placing the burden of proof on the caller:
+`frozen()` function `unsafe` and placing the burden of proof on the caller:
 
 ```rust
-fn freeze<T>(input: MaybeUninit<T>) -> T where T: AnyBitPattern;
-unsafe fn freeze<T>(input: MaybeUninit<T>) -> T;
+fn frozen<T>(input: MaybeUninit<T>) -> T where T: AnyBitPattern;
+unsafe fn frozen<T>(input: MaybeUninit<T>) -> T;
 ```
 
 [trait-any-bit-pattern]: https://docs.rs/bytemuck/latest/bytemuck/trait.AnyBitPattern.html
@@ -402,11 +402,11 @@ though not every 32-bit pattern is a valid `char` (and thus `char:
 
 ### Freeze into bytes
 
-It has also been proposed that the `freeze()` function can return an array of
+It has also been proposed that the `frozen()` function can return an array of
 bytes:
 
 ```rust
-fn freeze<T>(input: MaybeUninit<T>) -> [u8; mem::size_of::<T>()];
+fn frozen<T>(input: MaybeUninit<T>) -> [u8; mem::size_of::<T>()];
 ```
 
 The first disadvantage is that if the caller wants to work with `T` instead of
@@ -512,7 +512,7 @@ This means that a cautious and future-proof implementation of in-place freeze
 should read and write back each byte to guarantee that the uninitialized memory
 is properly initialized.
 
-However, once the `freeze()` operation is added to the language, users will be
+However, once the `frozen()` operation is added to the language, users will be
 able to safely write in-place freeze that does not overwrite every byte in the
 frozen range, if they can guarantee that a smaller number of writes is
 sufficient to turn the memory into arbitrary but initialized state. For example,
@@ -524,13 +524,13 @@ reads, `freeze`-s and writes every byte in the range.
 ### Naming: `freeze` vs `frozen`
 [freeze-vs-frozen]: #freeze-vs-frozen
 
-The method name `MaybeUninit<T>::freeze()` can look like it mutates the
-receiver, so a better name might be `MaybeUninit<T>::frozen()`, which makes it
-more clear that only the returned value is frozen, not the receiver. `frozen()`
-would also be consistent with the existing `zeroed()` method.
+The method name `MaybeUninit<T>::frozen()` was chosen because only the returned
+value is frozen, not the receiver. This is consistent with the existing `zeroed` method.
+It is, however, not consistent with the established LLVM name `freeze`.
 
-However, the name `freeze` for this operation is already well established by the
-LLVM instruction, so this RFC proposes to use `freeze` instead of `frozen`.
+We have in the past often diverged from LLVM names (e.g. `memset`, `memcpy`, `memmove` all have very
+different names in Rust), so this RFC proposes to maximize for clarity, not for consistency with
+LLVM.
 
 ### Can we just use a volatile read?
 
@@ -542,19 +542,19 @@ However, volatile reads that are inside a Rust allocation (memory accessible to
 a Rust program) still need to [obey the same rules][read-volatile] as normal
 reads. In particular, the read must still produce a properly initialized value:
 reading a `u8` from uninitialized memory with a volatile read is UB, so a
-volatile read cannot simulate a `freeze`.
+volatile read cannot simulate a `frozen`.
 
 [read-volatile]: https://doc.rust-lang.org/std/ptr/fn.read_volatile.html
 
 ### Can we just use FFI or inline assembly?
 
 Similarly, it is not sound to use FFI (or inline assembly) to "hide" the fact
-that memory might be uninitialized from the compiler, and implement the `freeze`
+that memory might be uninitialized from the compiler, and implement the `frozen`
 operation like this:
 
 ```c
 // C
-int not_really_freeze(int input) {
+int not_really_frozen(int input) {
     return input;
 }
 ```
@@ -562,7 +562,7 @@ int not_really_freeze(int input) {
 ```rust
 // Rust
 unsafe extern "C" {
-    safe fn not_really_freeze(input: MaybeUninit<i32>) -> i32;
+    safe fn not_really_frozen(input: MaybeUninit<i32>) -> i32;
 }
 ```
 
@@ -573,8 +573,8 @@ same observable behavior as the call.
 
 [ralfj-inline-asm]: https://www.ralfj.de/blog/2026/03/13/inline-asm.html
 
-Without the `freeze` operation, there is no valid story for the
-`not_really_freeze()` function: the story could be that the function returns an
+Without the `frozen` operation, there is no valid story for the
+`not_really_frozen()` function: the story could be that the function returns an
 arbitrary initialized value, but then the Rust code could not assume any
 relation between the input and output, even if the input happens to be
 initialized.
@@ -590,9 +590,9 @@ case above][use-case-c-bitfields]). This means that a Rust program that is
 compiled with LTO can observe partially uninitialized bytes, even if Rust can
 never produce them.
 
-For this reason, we should document that the `freeze()` function will be lowered
+For this reason, we should document that the `frozen()` function will be lowered
 into the `freeze` instruction in LLVM, at least for scalar types, so that code
-that interacts with C bitfields can use `freeze()` to preserve values of
+that interacts with C bitfields can use `frozen()` to preserve values of
 initialized bits in partly uninitialized bytes. However, the documentation
 should make it clear that this is not a stability promise. Rust currently does
 not make any guarantees about the LLVM IR that the compiler produces.
@@ -601,7 +601,7 @@ not make any guarantees about the LLVM IR that the compiler produces.
 [prior-art]: #prior-art
 
 It seems that no other language (C++, Zig, ...) provides anything similar to the
-`freeze` operation. There have been many discussions about adding the `freeze`
+`frozen` operation. There have been many discussions about exposing LLVM's `freeze`
 operation to Rust:
 
 - [RFC: Add `freeze` intrinsic and related library
@@ -634,41 +634,41 @@ Other related discussions were:
 ## Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
-- Are the security holes opened by `freeze()` worth the benefits?
+- Are the security holes opened by `frozen()` worth the benefits?
 - How to implement freezing `memcpy` to freeze non-scalar values?
 - Should the Rust function that exposes the freeze operation be named `freeze()`
   or `frozen()`? (see also the [discussion above][freeze-vs-frozen])
-- Is it possible to declare some misuses of freeze, such as leaking of secrets,
+- Is it possible to declare some misuses of `frozen()`, such as leaking of secrets,
   to be Erroneous Behavior, which could be detected by tools like Valgrind?
 
 ## Future possibilities
 [future-possibilities]: #future-possibilities
 
-- Expose the freezing `memcpy` as a method that combines `freeze()` and
+- Expose the freezing `memcpy` as a method that combines `frozen()` and
   `copy_from_slice()`:
 
     ```rust
     impl<T> [MaybeUninit<T>] {
-        const fn freeze_copy_from_slice(&mut self, src: &[MaybeUninit<T>])
+        const fn frozen_copy_from_slice(&mut self, src: &[MaybeUninit<T>])
             where T: Copy
         {
             assert_eq!(self.len(), src.len());
             for i in 0..self.len() {
-                self[i] = src[i].freeze();
+                self[i] = src[i].frozen();
             }
         }
     }
     ```
 
-- Add an operation that combines the `freeze()` + `assume_init()` for types for
+- Add an operation that combines the `frozen()` + `assume_init()` for types for
   which every bit pattern is valid:
 
     ```rust
     impl<T> MaybeUninit<T> {
-        const fn freeze_init(self) -> T where T: AnyBitPattern {
+        const fn frozen_init(self) -> T where T: AnyBitPattern {
             // SAFETY: this is safe because the `T: AnyBitPattern` ensures that
-            // the result of `self.freeze()` is a valid `T`
-            unsafe { self.freeze().assume_init() }
+            // the result of `self.frozen()` is a valid `T`
+            unsafe { self.frozen().assume_init() }
         }
     }
     ```
@@ -678,13 +678,13 @@ Other related discussions were:
 
   [crate-bytemuck]: https://docs.rs/bytemuck/latest/bytemuck/index.html
 
-- Add an operation that combines a read (bitwise copy) and `freeze()`, similar
+- Add an operation that combines a read (bitwise copy) and `frozen()`, similar
   to `MaybeUninit<T>::assume_init_read()`:
 
     ```rust
     impl<T> MaybeUninit<T> {
-        const fn freeze_read(&self) -> MaybeUninit<T> {
-            unsafe { (self as *const MaybeUninit<T>).read().freeze() }
+        const fn frozen_read(&self) -> MaybeUninit<T> {
+            unsafe { (self as *const MaybeUninit<T>).read().frozen() }
         }
     }
     ```
