@@ -285,6 +285,12 @@ without triggering UB, so neither the norm against UB nor the tooling will
 protect against it. This is especially insiduous, because any `frozen` in the
 whole program can realistically leak any secret processed by the program.
 
+It is tempting to find another way to systematically make it a bug to leak secrets, e.g. by
+declaring such an operation to be Erroneous Behavior (EB). However, it is entirely unclear what such
+a definition should look like: "leaking a secret" is not something that can be defined on the level
+of the Rust Abstract Machine, at least not in its current form. Erroneous Behavior is still
+something Miri should be able to detect, but Miri has no way to know when a secret has been leaked.
+
 There has been a proposal in 2015 to [disallow reading from uninitialized
 memory][rfc-no-uninit-read], even if it would not otherwise cause undefined
 behavior. That RFC is in direct contradiction to this proposal.
@@ -638,8 +644,6 @@ Other related discussions were:
 - How to implement freezing `memcpy` to freeze non-scalar values?
 - Should the Rust function that exposes the freeze operation be named `freeze()`
   or `frozen()`? (see also the [discussion above][freeze-vs-frozen])
-- Is it possible to declare some misuses of `frozen()`, such as leaking of secrets,
-  to be Erroneous Behavior, which could be detected by tools like Valgrind?
 
 ## Future possibilities
 [future-possibilities]: #future-possibilities
