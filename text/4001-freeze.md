@@ -55,9 +55,9 @@ With a "freeze" operation, all these things become possible as regular Rust crat
 ### Use case 2: Out-of-bounds reads
 
 LLVM's new [speculative load][spec-load] lets us perform large, efficient reads even if some of the
-bytes being read are out-of-bounds. Those bytes will then have `poison` value. One can now perform
+bytes being read are out-of-bounds. Those bytes will then have `undef` value. One can now perform
 SIMD operations on a vector that was loaded this way, and simply ignore the out-of-bounds lanes at
-the end. However, this is not possible in Rust: the `poison` value makes it impossible to turn the
+the end. However, this is not possible in Rust: the `undef` value makes it impossible to turn the
 value into a SIMD type.
 
 With a "freeze" operation, such a conversion becomes possible, so one can perform regular SIMD
@@ -128,7 +128,7 @@ the LLVM level.
 
 #### Solution with `freeze`
 
-Using `freeze()`, it is possible to implement the bitfields in a safe way:
+Using `freeze()`, it is possible to implement the bitfields in a sound way:
 
 ```rust
 #[repr(C, align(4))]
@@ -147,18 +147,17 @@ impl Order {
 
 ### Use case 4: clever data structures
 
-In safe Rust, every data structure that uses _O(N)_ memory also necessarily has
-at least _O(N)_ time complexity, because all that memory needs to be
-initialized. However, there are some clever data structures, for example [this
-sparse set][sparse], which can store a set of _N_ integers in _O(N)_ memory
-without needing to initialize that memory. Algorithms like these assume that
-uninitialized memory can contain an arbitrary value, but we currently can't use
-them in safe Rust, because uninitialized memory can't be read at all.
+There exist data structures designed to work with uninitialized memory. For
+example, [this sparse set][sparse] stores a set of up to _N_ integers in _O(N)_
+memory, with a lookup algorithm that may read from uninitialized locations
+within that memory. Algorithms like these assume that
+uninitialized memory can contain an arbitrary value, but we currently can't implement
+them in portable Rust, because uninitialized memory can't be read at all.
 
 [sparse]: https://research.swtch.com/sparse
 
 However, it might already be possible to implement some of these data structures
-safely by using inline assembly. For example, with the sparse set, the "story"
+soundly by using inline assembly. For example, with the sparse set, the "story"
 for the inline assembly can be that we check that an element is present by a
 linear scan of the dense array, without accessing the sparse, possibly
 uninitialized array.
@@ -175,25 +174,21 @@ impl<T> MaybeUninit<T> {
 ```
 
 The `freeze()` function replaces all uninitialized bytes in `self` with arbitrary
-but initialized bytes, and it keeps initialized bytes unchanged. The return
-value of `freeze` is also a `MaybeUninit<T>`, because even if all the bytes are
-initialized, it does not mean that the bit pattern can be interpreted as a valid
-value of type `T`.
+(non-deterministically chosen) provenance-free initialized bytes, and it keeps initialized bytes
+unchanged. The return value of `freeze` is also a `MaybeUninit<T>`, because even if all the bytes
+are initialized, it does not mean that the bit pattern can be interpreted as a valid value of type
+`T`.
 
 In practice, the `MaybeUninit::freeze()` call will usually be immediately
 followed by `MaybeUninit::assume_init()`, which will reinterpret the bytes as a
-value of type `T`. For integers and floats this is always safe, because every
+value of type `T`. For integers and floats this is always sound, because every
 bit pattern is a valid value of these types.
 
-Multiple calls of the `freeze()` function on the same value may return different
-values of the uninitialized bytes, the argument to this function is not modified
-and continues to be uninitialized. This means that we can't use this function to
+Multiple calls of the `freeze()` function on copies of the same value may return different
+values of the uninitialized bytes. This means that we can't use this function to
 turn a slice of uninitialized memory `&[MaybeUninit<u8>]` into a slice of
 initialized memory `&[u8]` without actually writing initialized values into the
 memory.
-
-`freeze()` keeps the provenance associated with the initialized bytes, and the
-arbitrary bytes that are created from uninitialized bytes are provenance-free.
 
 If `T` contains any padding bytes, they are immediately turned into
 uninitialized bytes when the `MaybeUninit<T>` is returned from `freeze()`.
@@ -211,36 +206,9 @@ This intrinsic will have to be implemented in each codegen backend separately.
 
 #### LLVM
 
-In LLVM, uninitialized memory is modeled by using [undefined values
-(`undef`)][llvm-undef]. However, LLVM is moving away from using `undef`,
-replacing it with `poison` and a ["byte" type][llvm-byte-type]. The byte type
-can faithfully represent a piece of memory, including definedness and pointer
-provenance, in an LLVM IR value. (Somewhat confusingly, the byte type can have
-arbitrary width, not just 8 bits.)
-
-(A more detailed introduction to the byte type and the problems that it solves
-is the [report of the GSoC project that added it][llvm-gsoc-byte-type] and the
-paper ["Towards Removing Undef Values from LLVM IR"][llvm-removing-undef].)
-
-[llvm-undef]: https://llvm.org/docs/LangRef.html#undefined-values
-[llvm-byte-type]: https://llvm.org/docs/LangRef.html#byte-type
-[llvm-freeze]: https://llvm.org/docs/LangRef.html#freeze-instruction
-[llvm-gsoc-byte-type]: https://blog.llvm.org/posts/2025-08-29-gsoc-byte-type/
-[llvm-removing-undef]: https://web.ist.utl.pt/nuno.lopes/pubs.php?id=byte-type-pldi26
-
-The properties of the byte type exactly match the semantics of Rust unions,
-including `MaybeUninit<T>`, so the compiler should lower the Rust type
-`MaybeUninit<T>` to the LLVM byte type of corresponding width. Lowering
-`MaybeUninit<T>` to an integer type is not correct, because the information
-about definedness and pointer provenance would not be preserved.
-
-##### Scalars: `freeze` operation
-
+LLVM has a `freeze` instruction that we mostly just have to expose.
 For small types, which are represented as a single LLVM scalar or a pair of
-scalars, the `freeze()` intrinsic can translate to a `freeze` instruction on the
-LLVM byte type.
-
-##### Non-scalars: freezing `memcpy`
+scalars, the `freeze()` intrinsic can be directly translated to an LLVM `freeze` instruction.
 
 However, values of non-scalar types, such as `MaybeUninit<[u8; 1000]>` are not
 represented as values in LLVM registers, but are stored in memory and passed as
@@ -261,26 +229,7 @@ On the hardware level, "freezing `memcpy`" works exactly the same as normal
 `memcpy`, so it may make more sense to go with the second option.
 
 However, until LLVM adds support for this intrinsic, the compiler can generate a
-call to a function that performs the freezing copy, or a call to `memcpy()` (if
-LLVM can be persuaded not to treat this as equivalent to the `llvm.memcpy`
-intrinsic).
-
-##### LLVM 22
-
-One issue with the byte type in LLVM is that it is only available starting from
-LLVM 23. At the time of this writing (August 2026), [support for LLVM 23 has
-just been merged][rustc-llvm-23-pr]. However, according to the rustc-dev-guide,
-the compiler needs to support ["one or two preceding major
-versions"][dev-guide-llvm] of LLVM, which suggests that to use features
-introduced in LLVM 23, we would have to wait for LLVM versions 24 or 25, which
-may take another year.
-
-[rustc-llvm-23-pr]: https://github.com/rust-lang/rust/pull/158734
-[dev-guide-llvm]: https://rustc-dev-guide.rust-lang.org/backend/updating-llvm.html
-
-Fortunately, LLVM 22 already contains the `freeze` instruction, so the compiler
-can just continue to use the integer type instead of the byte type to represent
-`MaybeUninit<T>`.
+call to a function that performs the freezing copy.
 
 #### Cranelift
 
@@ -297,16 +246,15 @@ To be determined.
 #### Const eval/Miri
 
 The `freeze` intrinsic also needs to be implemented for constant evaluation
-(consteval) and inside Miri. Freezing uninitialized bytes is a non-deterministic
-operation, so special care must be taken during consteval where deterministic
-behavior is important for soundness, for example with const generics (this is no
-different from other non-deterministic values that might be produced during
-consteval, such as the sign of the NaN returned from `0.0 / 0.0`).
+(consteval) and inside Miri.
 
-However, in Miri at runtime it might be useful to replace the uninitialized
-bytes with pseudo-random values, to help uncover bugs in programs that use
-`freeze()` and incorrectly make too strong assumptions about the frozen
-uninitialized bytes, for example if they assume they are all zeros.
+In Miri, uninitialized bytes will be replaced by pseudo-random value, matching the treatment
+of other non-deterministic operations.
+
+During consteval, we have to ensure that when the same constant is evaluated from different crates,
+we always obtain the same result. We can easily achieve this by picking some fixed value, such as
+`0x00`, for previously uninitialized bytes. This matches the treatment of other non-deterministic
+operations during consteval, such as the sign of the NaN returned from `0.0 / 0.0`.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
@@ -321,21 +269,9 @@ uninitialized bytes, for example if they assume they are all zeros.
 
 [ralfj-saying]: https://github.com/rust-lang/rfcs/pull/3605#issuecomment-2050472692
 
-The biggest disadvantage of adding the `freeze` operation is that **a Rust
+The biggest disadvantage of adding the `freeze` operation is that **a pure Rust
 program can leak a secret that was previously stored in the uninitialized memory
 without triggering UB**.
-
-In fact, the Use case 1 described above suffers from exactly this problem: it
-includes uninitialized bytes in serialized values that are possibly sent over
-the network, and these uninitialized bytes can contain secrets.
-
-There has been a proposal in 2015 to [disallow reading from uninitialized
-memory][rfc-no-uninit-read], even if it would not otherwise cause undefined
-behavior. That RFC is in direct contradiction to this proposal.
-
-[rfc-no-uninit-read]: https://github.com/rust-lang/rfcs/pull/837
-
-#### Why `freeze` makes this problem worse
 
 It is of course already possible to leak secrets by reading uninitialized memory
 by using `unsafe`. However, at the moment this either requires inline assembly
@@ -348,6 +284,29 @@ contents of uninitialized memory without using inline assembly or FFI and
 without triggering UB, so neither the norm against UB nor the tooling will
 protect against it. This is especially insiduous, because any `freeze` in the
 whole program can realistically leak any secret processed by the program.
+
+There has been a proposal in 2015 to [disallow reading from uninitialized
+memory][rfc-no-uninit-read], even if it would not otherwise cause undefined
+behavior. That RFC is in direct contradiction to this proposal.
+
+[rfc-no-uninit-read]: https://github.com/rust-lang/rfcs/pull/837
+
+However, that proposal has *not* been accepted. And given that inline assembly and FFI can already
+leak secrets in sound programs, it is already not enough to rely on the non-UB convention of the
+Rust ecosystem. Inline assembly in fact is [already documented][asm-freeze] to have freeze-like
+behavior for non-input registers. Ultimately, leaking secrets is just one of many bugs that a sound
+Rust program can have, and UB is arguably not the right tool to reduce the chance of such bugs
+slipping into production. `freeze` is a power tool, dangerous to use when held incorrectly, but Rust
+generally does not shy back from empowering users to use power tools. We do our best to aid people
+in using them correctly, but we don't lock them away.
+
+[asm-freeze]: https://doc.rust-lang.org/reference/inline-assembly.html#r-asm.rules.reg-not-input
+
+In that spirit, the documentation of `freeze` should clearly describe the risk associated with this
+operation. It should set down clear expectations for how downstream APIs should use `freeze`: either
+the API ensures that no secrets actually get leaked, as the values chosen by `freeze` cannot be
+observed from the outside, or it should have loud and clear warnings informing users of the API
+about the risk of leaking secrets.
 
 ### False positives in Valgrind
 
@@ -379,9 +338,18 @@ In particular:
 - the input is `MaybeUninit<T>`
 - input is taken by value (moved), not by reference
 - the output is `MaybeUninit<T>`
+- the function is safe
 
 In the following sections, each of these decisions is justified by comparing it
 with alternative proposals.
+
+### Safety
+
+One might be tempted to make the operation `unsafe`, to indicate that it is dangerous.
+However, `unsafe` is strictly reserved for operations that can cause undefined behavior.
+And `freeze` on its own cannot cause UB. So ultimately, `freeze` should be safe for the
+same reason that `MaybeUninit::uninit()` is safe, or that making a raw pointer is safe:
+you can't actually do anything unsafe with it without unsafe code elsewhere in the program.
 
 ### Read + freeze
 
@@ -446,7 +414,7 @@ The first disadvantage is that if the caller wants to work with `T` instead of
 additional complexity and may lead to worse generated code.
 
 The second disadvantage is that using const expressions like
-`mem::size_if::<T>()` in function signatures is [unstable and
+`mem::size_of::<T>()` in function signatures is [unstable and
 incomplete][generic-const-exprs], so it is [not
 possible][ralfj-should-not-be-used] to use it in the standard library at the
 moment (let alone in the signature of an exported function).
@@ -455,9 +423,10 @@ moment (let alone in the signature of an exported function).
 [ralfj-should-not-be-used]: https://github.com/rust-lang/rfcs/pull/3605#discussion_r1553734874
 
 The third disadvantage is that if `T` contains pointers or references, the
-roundtrip through `[u8]` will remove their provenance (both on the Rust level
-and on the LLVM level), so the pointers or references could not be dereferenced
-even if the caller knows that they were initialized in the input.
+behavior of a roundtrip through `[u8]` is unclear. During consteval, this is simply UB.
+At runtime, the semantics are [under discussion][ptr2int transmute].
+
+[ptr2int transmute]: https://github.com/rust-lang/unsafe-code-guidelines/issues/286
 
 ### In-place freeze
 [in-place-freeze]: #in-place-freeze
@@ -499,7 +468,7 @@ in-place freeze operation needs a `&mut` reference.
 
 #### LLVM semantics
 
-LLVM does not expose any instruction or instrinsic for in-place freezing, so the
+LLVM does not expose any instruction or intrinsic for in-place freezing, so the
 in-place freeze would need to overwrite each byte in memory with the frozen
 value. Even if LLVM had an in-place freeze intrinsic, it would need to be
 modelled as a write in the LLVM semantics, for the same reasons as in Rust.
@@ -549,7 +518,7 @@ frozen range, if they can guarantee that a smaller number of writes is
 sufficient to turn the memory into arbitrary but initialized state. For example,
 on a Linux system, they may write inline assembly that reads and writes just a
 single byte per page (to account for `MADV_FREE` and other page-level
-mechanisms), and the "story" of this inline assembly can be a loop that
+mechanisms), and the ["story"][ralfj-inline-asm] of this inline assembly can be a loop that
 reads, `freeze`-s and writes every byte in the range.
 
 ### Naming: `freeze` vs `frozen`
@@ -565,12 +534,12 @@ LLVM instruction, so this RFC proposes to use `freeze` instead of `frozen`.
 
 ### Can we just use a volatile read?
 
-The compiler must translate volatile reads into actual memory loads, it cannot
+The compiler must translate volatile reads into actual memory loads. It cannot
 elide or reorder them, because a volatile read may have external side effects
 (like reading from a memory-mapped hardware device).
 
 However, volatile reads that are inside a Rust allocation (memory accessible to
-a Rust program), still need to [obey the same rules][read-volatile] as normal
+a Rust program) still need to [obey the same rules][read-volatile] as normal
 reads. In particular, the read must still produce a properly initialized value:
 reading a `u8` from uninitialized memory with a volatile read is UB, so a
 volatile read cannot simulate a `freeze`.
@@ -625,7 +594,7 @@ For this reason, we should document that the `freeze()` function will be lowered
 into the `freeze` instruction in LLVM, at least for scalar types, so that code
 that interacts with C bitfields can use `freeze()` to preserve values of
 initialized bits in partly uninitialized bytes. However, the documentation
-should make it clear that this is not a stability promise, Rust currently does
+should make it clear that this is not a stability promise. Rust currently does
 not make any guarantees about the LLVM IR that the compiler produces.
 
 ## Prior art
