@@ -38,162 +38,32 @@ Does"][ralfj-uninit].)
 [ralfj-uninit]: https://www.ralfj.de/blog/2019/07/14/uninit.html
 
 However, it is sometimes useful to bypass this restriction and be able to read
-values in uninitialized memory as arbitrary but defined values. 
+values in uninitialized memory as arbitrary but defined values. This is often
+referred to as "freezing" memory, and this RFC proposes to add such an operation
+to the language.
 
-### Use case 1: serialization by `memcpy`
+### Use case 1: Dealing with padding
 
-If we have a struct that contains only simple value types, the cheapest way to
-serialize the struct is to use the in-memory representation as-is. This is
-sometimes referred to as "serialization by `memcpy`":
+If an operation requires integer types, currently it cannot be provided on data that contains
+padding. For instance, Rust only has atomic operations on integer types. It is therefore not
+possible to implement something like `Atomic<(u8, u16)>` by using `Atomic<i32>` under the hood.
+Similarly, it is not possible to debug-print the raw byte representation of some arbitrary type, as
+there may be padding in unknown places.
 
-```rust
-struct Order {
-    order_id: u32,
-    price: f64,
-    qty: f64,
-}
+With a "freeze" operation, all these things become possible as regular Rust crates.
 
-// convert `&Order` into a `&[u8]`, which we can then `memcpy` to an I/O buffer
-fn serialize_order_unsound(order: &Order) -> &[u8] {
-    let ptr = (order as *const Order).cast::<u8>();
-    let len = mem::size_of::<Order>();
-    // this is unsound!
-    unsafe { slice::from_raw_parts(ptr, len) }
-}
-```
+### Use case 2: Out-of-bounds reads
 
-However, this is unsafe, because `Order` contains padding bytes which are not
-initialized, and it is unsafe to create a `&[u8]` that points to uninitialized
-bytes.
+LLVM's new [speculative load][spec-load] lets us perform large, efficient reads even if some of the
+bytes being read are out-of-bounds. Those bytes will then have `poison` value. One can now perform
+SIMD operations on a vector that was loaded this way, and simply ignore the out-of-bounds lanes at
+the end. However, this is not possible in Rust: the `poison` value makes it impossible to turn the
+value into a SIMD type.
 
-We can use `MaybeUninit<u8>` to make this sound:
+With a "freeze" operation, such a conversion becomes possible, so one can perform regular SIMD
+operations on such a speculatively loaded value.
 
-```rust
-fn serialize_order(order: &Order) -> &[MaybeUninit<u8>] {
-    let ptr = (order as *const Order).cast::<MaybeUninit<u8>>();
-    let len = mem::size_of::<Order>();
-    unsafe { slice::from_raw_parts(ptr, len) }
-}
-```
-
-This function is sound, but if we actually want to copy the returned
-`&[MaybeUninit<u8>]` into a buffer that contains `u8`-s, such as a `Vec<u8>`,
-`BytesMut` or `&mut [u8]`, so that we can write it to a file, we hit an impasse:
-only initialized `MaybeUninit<u8>` can be turned into a `u8`.
-
-#### Solution with `freeze`
-
-With the `freeze()` function, we can freeze and copy the `MaybeUninit<u8>`
-values into a `&mut [u8]`:
-
-```rust
-fn serialize_order_into(order: &Order, dst: &mut [u8]) {
-    let ptr = (order as *const Order).cast::<MaybeUninit<u8>>();
-    let len = mem::size_of::<Order>();
-    let bytes: &[MaybeUninit<u8>] = unsafe { slice::from_raw_parts(ptr, len) };
-
-    for i in 0..len {
-        // we need `unsafe` because of `assume_init()`; it is safe because
-        // every bit pattern possibly produced by `freeze()` is a valid `u8`
-        dst[i] = unsafe { bytes[i].freeze().assume_init() };
-    }
-}
-```
-
-### Use case 2: masked reads
-
-Suppose that we have a small struct with simple value types:
-
-```rust
-#[repr(C, align(8))]
-struct Level {
-    side: Side,
-    price: u32,
-}
-
-#[repr(u8)]
-enum Side {
-    Bid,
-    Ask,
-}
-```
-
-We use this struct as a key in an important hash map, so we want to make `Eq`
-and `Hash` as fast as possible. The default derived implementations of `Eq` and
-`Hash` will read the `side` and `price` separately, so the compiler will have to
-generate two memory loads. However, it is also possible to load both fields with
-a single 64-bit load, mask out the padding between the two fields, and compute
-the equality and hash using `u64`, [saving a few
-instructions][godbolt-masked-reads]:
-
-[godbolt-masked-reads]: https://godbolt.org/z/oxrq8o7n5
-
-```rust
-fn level_as_u64(level: &Level) -> u64 {
-    let ptr = (level as *const Level).cast::<u64>();
-    // load the value of the `Level` structure as a `u64`
-    let loaded = unsafe { ptr.read() };
-    // mask out the padding (assuming we are on a little-endian machine)
-    loaded & 0xffffffff_000000ff
-}
-
-impl Hash for Level {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u64(level_as_u64(self));
-    }
-}
-
-impl PartialEq for Level {
-    fn eq(&self, other: &Level) -> bool {
-        level_as_u64(self) == level_as_u64(other)
-    }
-}
-impl Eq for Level {}
-```
-
-However, the `level_as_u64()` function is unsound, because even though we know
-that `ptr` points to 8 bytes of allocated memory, some of the bytes are
-uninitialized, so reading a `u64` from this memory is UB, even if we actually
-mask out the padding bytes.
-
-#### Solution with `freeze`
-
-However, with the `freeze()` function, it is possible to implement this in a
-safe way by loading the struct as `MaybeUninit<u64>` and then freezing it to
-`u64`:
-
-```rust
-fn level_as_u64(level: &Level) -> u64 {
-    let ptr = (level as *const Level).cast::<MaybeUninit<u64>>();
-    // load the value of the `Level` structure as a `MaybeUninit<u64>`
-    let loaded = unsafe { ptr.read() };
-    // freeze the `MaybeUninit<u64>` and convert it to a `u64`
-    let frozen = unsafe { loaded.freeze().assume_init() };
-    // mask out the padding (assuming we are on a little-endian machine)
-    frozen & 0xffffffff_000000ff
-}
-```
-
-#### Solution without `freeze`
-
-There is an alternative safe solution that does not use `freeze`, but overwrites
-the padding bytes with zeros:
-
-```rust
-fn level_as_u64(level: &Level) -> u64 {
-    let ptr = (level as *const Level).cast::<MaybeUninit<u64>>();
-    // load the value of the `Level` structure as a `MaybeUninit<u64>`
-    let mut loaded = unsafe { ptr.read() };
-    // overwrite the padding bytes with zeros
-    unsafe { (&raw mut loaded).cast::<u8>().add(1).write_bytes(0, 3) }
-    // this is now safe because all bytes are initialized
-    unsafe { loaded.assume_init() }
-```
-
-LLVM is able to [optimize this][godbolt-masked-reads-alt] into the same
-efficient code as with `freeze()`.
-
-[godbolt-masked-reads-alt]: https://godbolt.org/z/nExa6xYzb
+[spec-load]: https://github.com/llvm/llvm-project/pull/179642
 
 ### Use case 3: safe access to C bitfields
 
@@ -292,20 +162,6 @@ safely by using inline assembly. For example, with the sparse set, the "story"
 for the inline assembly can be that we check that an element is present by a
 linear scan of the dense array, without accessing the sparse, possibly
 uninitialized array.
-
-## Additional use cases
-
-Several additional use cases for freeze have been proposed, such as:
-
-- Exposing the [`llvm.speculative.load`][llvm-speculative-load] LLVM intrinsic
-  to Rust, which may produce LLVM `undef` values
-- Atomics on arbitrary small types that can contain padding
-- Atomic bytewise memcpy to implement seqlocks
-- A ["story"][ralfj-inline-asm] for inline assembly that performs [in-place
-  freeze][in-place-freeze], when the programmer can ensure that it is safe (see
-  the in-place freeze discussion later for more details)
-
-[llvm-speculative-load]: https://github.com/llvm/llvm-project/pull/179642
 
 ## Detailed design
 [detailed-design]: #detailed-design
