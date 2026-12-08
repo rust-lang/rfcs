@@ -297,8 +297,15 @@ behavior. That RFC is in direct contradiction to this proposal.
 
 [rfc-no-uninit-read]: https://github.com/rust-lang/rfcs/pull/837
 
-However, that proposal has *not* been accepted. And given that inline assembly and FFI can already
-leak secrets in sound programs, it is already not enough to rely on the non-UB convention of the
+However, that proposal has *not* been accepted. And inline assembly can already be used to leak
+secrets: one can implement the signature `(x: MaybeUninit<u32>) -> u32` by passing `x` through a NOP
+inline asm block, and specify this operation as returning an arbitrary non-deterministic value
+(i.e., the input `x` is ignored by the specification). This does not violate any documented
+principle for inline assembly; it does not even violate the [storytelling
+principle][ralfj-inline-asm] that has been proposed as a rigorous way to document what inline
+assembly can or cannot do.
+
+It is therefore already not enough to rely on the non-UB convention of the
 Rust ecosystem. Inline assembly in fact is [already documented][asm-freeze] to have freeze-like
 behavior for non-input registers. Ultimately, leaking secrets is just one of many bugs that a sound
 Rust program can have, and UB is arguably not the right tool to reduce the chance of such bugs
