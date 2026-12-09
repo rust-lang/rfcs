@@ -60,7 +60,7 @@ We could also not have a written style guide and state that the output of Rustfm
 ## Prior art
 [prior-art]: #prior-art
 
-Rust has [API design guidelines](https://rust-lang-nursery.github.io/api-guidelines/); an early version ('the Rust style guide') contained both formatting and API design guidelines.
+Rust has [API design guidelines](https://rust-lang.github.io/api-guidelines/); an early version ('the Rust style guide') contained both formatting and API design guidelines.
 
 Some language have official style guides (e.g., [Python](https://www.python.org/dev/peps/pep-0008/) and [Kotlin](https://kotlinlang.org/docs/reference/coding-conventions.html#formatting)). For those that do not, several unofficial guides usually appear, for example, there are several style guides for C++, such as [Google's](https://google.github.io/styleguide/cppguide.html) and [Mozilla's](https://developer.mozilla.org/en-US/docs/Mozilla/Developer_guide/Coding_Style).
 
