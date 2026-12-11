@@ -1,7 +1,7 @@
 - Feature Name: `unsafe_global_asm`
 - Start Date: 2026-10-06
 - RFC PR: [rust-lang/rfcs#4014](https://github.com/rust-lang/rfcs/pull/4014)
-- Rust Issue: [rust-lang/rust#0000](https://github.com/rust-lang/rust/issues/0000)
+- Rust Issue: [rust-lang/rust#0000](https://github.com/rust-lang/rust/issues/167042)
 
 ## Summary
 [summary]: #summary
@@ -36,56 +36,65 @@ This can lead to UB if:
 
 To avoid this `global_asm` must not declare functions or globals whose names clash with other functions or globals.
 Since the compiler in general cannot check this it must be done by the programmer.
-The syntax for discharging the safety obligation is the same as the syntax for unsafe trait implementations, where the `unsafe`
-is also used to mark the safety obligations.
+The syntax for discharging the safety obligation is an item-level unsafe block.
 
 ```rust
 /// SAFETY: there is no other global function named `my_own_write`. No other symbols are declared.
-unsafe global_asm!("
-.globl my_own_write
-my_own_write:
-ret
-");
+unsafe {
+  global_asm!("
+  .globl my_own_write
+  my_own_write:
+  ret
+  ");
+}
 ```
 
 ## Reference-level explanation
 [reference-level-explanation]: #reference-level-explanation
 
-The `global_asm` macro is considered unsafe and (starting from the next edition) can only be invoked if the `unsafe` keyword appears
-immediately before it.
-Other macros can't be invoked in this way.
+The `global_asm` macro is considered unsafe and (starting from the next edition) can only be invoked if it is inside of an
+item-level unsafe block.
+No other macro or item can be placed inside of such an unsafe block.
+For every type of item except for macros this is enforced in the grammar.
 
 ```rust
-unsafe global_asm!(""); // ERROR now
-global_asm!(""); // ERROR on next edition
-unsafe my_macro!(); // ERROR now and on next edition
+unsafe {
+  global_asm!(""); // allowed all editions
+
+  my_macro!(); // ERROR
+
+  struct A(); // ERROR
+}
+
+global_asm!(""); // ERROR on next edition, warn on older editions
 ```
 
 To keep backwards compatibility using the `global_asm` macro without `unsafe` on older editions is not
 a hard error, but is linted against.
 
-The (currently unimplemented) feature [`global_asm_in_statement_position`](https://github.com/rust-lang/rust/issues/156965)
-allows using `global_asm` in more positions. It will be adjusted to follow the same syntax laid out here.
-The `unsafe` keyword is required, even if `global_asm` is invoked in an unsafe block.
-```rust
-fn outer() {
-  unsafe {
-    global_asm!(""); // ERROR
-  }
-}
-```
-
-Because `global_asm` is an item and not a statement this behaviour is the same as other items (unsafe trait
-implementations and functions with unsafe attributes).
-
-The syntax of [MacroItem](https://doc.rust-lang.org/nightly/reference/items.html#grammar-MacroItem) is changed to the following:
+A new type of item, `UnsafeBlockItem` is added. It does not allow visibility specifiers.
 ```grammar,items
-MacroItem ->
-      `unsafe`? MacroInvocationSemi
-    | MacroRulesDefinition
+Item ->
+    OuterAttribute* ( VisItem | MacroItem | UnsafeBlockItem )
 ```
 
-Using `unsafe` for macros in non-item positions is still disallowed in the grammar.
+`UnsafeBlockItem` has the following grammar:
+```grammar,items
+UnsafeBlockItem ->
+    `unsafe` `{`
+        InnerAttribute*
+        (
+          OuterAttribute*
+          MacroInvocationSemi
+        )*
+    `}`
+```
+
+It allows macro invocations with attributes.
+
+The (currently unimplemented) feature [`global_asm_in_statement_position`](https://github.com/rust-lang/rust/issues/156965)
+allows using `global_asm` in more positions. In statement positions unsafe blocks already exists.
+The feature will be adjusted to require `global_asm` to be placed inside of such a unsafe block on all editions.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
@@ -93,7 +102,7 @@ Using `unsafe` for macros in non-item positions is still disallowed in the gramm
 - Disallowing the old syntax is a breaking change.
 - It makes `global_asm` more special since users can't require the use of `unsafe` for their own macros.
 - If unsafe macros would ever be allowed the syntax should be consistent, so this limits the possibilities.
-- This syntax is harder to search for than the currently existing markers for unsafe code.
+- This syntax implies a lot of generality and the current limitations might be confusing for users.
 
 ## Rationale and alternatives
 [rationale-and-alternatives]: #rationale-and-alternatives
@@ -105,11 +114,9 @@ Using `unsafe` for macros in non-item positions is still disallowed in the gramm
 - **Other syntax**: There are a couple of alternatives.
   - It could be renamed to something like `unsafe_global_asm`. This is less helpful when the macro is imported with a different name.
   - It could require `unsafe` as part of its syntax (`global_asm!(unsafe {".."})` or `global_asm!(unsafe "..")`).
-  - Unsafe blocks in item position could be added. This is a big change that would require it's own RFC. I don't think `global_asm` is enough motivation for this.
-  - It could require an `#[unsafe]` or `#[unsafe()]` attribute, which wouldn't require the grammar of Rust to change. This syntax implies maybe even more generality, because one could expect `#[unsafe] impl Send for MyType {}` to work.
-
-The chosen syntax mirrors the one chosen for unsafe attributes in that it does not rename the problematic
-item and in that it defines a syntax for unsafe macros.
+  - It could require an `#[unsafe]` or `#[unsafe()]` attribute, which wouldn't require the grammar of Rust to change.
+  - It could require `unsafe` directly before the macro invocation (previous version of this RFC).
+    Due to the precedent of unsafe function definitions it would be unclear if the safety obligation is created or discharged.
 
 ## Prior art
 [prior-art]: #prior-art
@@ -128,21 +135,25 @@ The `unsafe_code` lint currently already fires on uses of `global_asm` with the 
 Something that is considered unsafe, but does not require an unsafe annotation to use is not a useful
 concept. That `unsafe` marks *every* part of the code that requires special care is a big part of rusts safety story.
 
+Item-level const blocks, for which there is no RFC, only a [tracking issue](https://github.com/rust-lang/rust/issues/149226)
+use similar syntax to create anonymous constants.
+Aside from the syntax the two features don't share many similarities, as const blocks include statements, not items.
+
 ## Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
-- While this syntax seems the most sensible to me i am not opposed to another syntax.
-- **Rollout of the lint / if this should be done across all editions**:
-  I don't see much advantage of breaking this code on older editions.
+**Rollout of the lint / if this should be done across all editions**: I don't see much advantage of breaking this code on older editions.
 
 ## Future possibilities
 [future-possibilities]: #future-possibilities
 
-Users could be allowed to require `unsafe` for their own macros, which would at least partially reuse this syntax.
-This RFC implies that it should be possible to invoke unsafe macros in item positions and that this should use the `unsafe my_macro!();` syntax.
-Otherwise all directions, especially in regard to interaction with unsafe blocks stay open.
+Users could be allowed to declare their own macros as unsafe. Then those macros would also have to be placed in an unsafe block,
+in both item and statement position.
 
-- If unsafe macros in expression positions should use the same syntax or require an `unsafe` block can be decided later.
-- If unsafe macros should have to either expand to items or statements, but not both to differentiate between having to use an unsafe block or `unsafe my_macro!()`
-  can be decided later.
+More types of items might be allowed inside of unsafe blocks.
+The behaviour of items in item-position unsafe blocks and items in
+statement-position unsafe blocks should stay the same to avoid confusion.
+This means that for example implementations of unsafe traits should require to be marked as unsafe even if they are
+in an unsafe block.
+
 
