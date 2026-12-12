@@ -188,7 +188,7 @@ Members are expected to:
 
 ##### How is team membership managed?
 
-New members are nominated by current members and security subteams, and approved by the `security` team. Members are removed when they leave the team they represent, or after 12 months without interaction in the channel. The `security` team applies these rules.
+New members are nominated by current members and security subteams, and approved by the `security` team. Members are removed when they leave the team they represent, if relevant, or after 12 months without interaction in the channel. The `security` team applies these rules and retains the ability to remove members for any other reason.
 
 ##### Where does this team work?
 
