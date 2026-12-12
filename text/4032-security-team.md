@@ -81,7 +81,7 @@ Significant changes to the charters that would impact the scope of other teams, 
 
 Coordinate the Rust Project's security work across its subteams, act as an entry point for people who want to get involved in security, and keep track of the big picture of the Project's overall security posture (reactive, proactive, and ecosystem-facing).
 
-This group is mostly a thin coordination layer. It doesn't do hands on work itself, besides owning the threat model and integrating the subteams' contributions to it. It will highlight gaps in what its subteams are covering and propose charter expansions or new subteams.
+This group is mostly a thin coordination layer. It doesn't do hands-on work itself, besides owning the threat model and integrating the subteams' contributions to it. It will highlight gaps in what its subteams are covering and propose charter expansions or new subteams.
 
 If major changes to charters are needed that impact the broader project, this group writes the RFCs, in consultation with impacted subteams.
 
