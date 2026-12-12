@@ -338,7 +338,6 @@ The team members do the work of:
     - The Rust Foundation will offer funding and logistics support for this work.
 - Authoring contents of the Project threat model related to proactive security
 - Collaborating with t-infra on proactive hardening initiatives
-- 
 ##### Consulted for input
 
 The team should be consulted on:
