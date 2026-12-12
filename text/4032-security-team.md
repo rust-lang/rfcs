@@ -113,7 +113,7 @@ The team is NOT responsible for outcomes of subteams' work, such as success of s
 - Holding meetings and other coordination points between subteams
 - Tracking #security-chat and other security-related channels to highlight ideas and trends that would benefit from direct discussion
 - Identifying and proposing a home for new security-related work that is not currently being handled
-- Surfacing security related needs, such as funding or new coordination, to external parties such as the Leadership Council, the Rust Foundation, or other Project teams
+- Surfacing security related needs, such as funding or new coordination, to relevant parties such as the Leadership Council, the Rust Foundation, or other Project teams
 - Regularly reviewing the Project threat model and making changes, most commonly integrating new inputs from subteams
 - Offering spokespeople on general Rust Project security matters 
 
