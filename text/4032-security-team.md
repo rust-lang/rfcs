@@ -424,7 +424,7 @@ The team is **not** the decision maker on crates.io or cargo behavior. Actions t
 
 ##### Accountable for results
 
-- Ecosystem-security tooling and feeds it commits to remaining maintained and useful to consumers.
+- Ecosystem-security tooling and information feeds it officially maintains remain relevant and useful to consumers.
 - Ecosystem security incidents have an owner and any remediation is carried to completion.
     - This is a desired state, but initially, `security-response` is responsible for this outcome, until `ecosystem-security` has the process and capacity to handle it
 
