@@ -45,7 +45,7 @@ Below is a non-exhaustive list of activities that the team is expected to perfor
 #### Listen
 - Communicate with Rust Project teams to learn about their maintenance needs and other kinds of desired support.
 - Communicate with Rust Project members to learn about their funding needs and other kinds of desired support.
-- Communicate with the [goals][t-goals] team to ensure that maintainers are properly supported to provide reviews and maintenance of accepted Rust [Project Goals][goals].
+- Communicate with the [Goals team][t-goals] to ensure that maintainers are properly supported to provide reviews and maintenance of accepted Rust [Project Goals][goals].
 - Regularly evaluate the effectiveness of applied funding to determine whether it still serves the best interests of the Rust Project.
 
 #### Deliver
@@ -117,7 +117,7 @@ Given the amount of influence that the Funding team has, it has a special relati
 - The Leadership Council determines the [membership](#team-membership) of the Funding team.
 - The Leadership Council has to approve any funding that the team allocates to a member of the Funding team itself or to a member of the Leadership Council (see [Conflicts of interest](#conflicts-of-interest)).
 
-The Funding team reports its budget (i.e. how much money it has and expects to spend in the following year) and general status (how are funded maintainers happy with their role, what is the status of finding new funding sources, etc.), along with additional context periodically to the Council, at least four times a year. This is so that the Council can evaluate the effectiveness of the funding, and make informed decisions when planning its own Project Priorities budget.
+The Funding team reports its budget (i.e. how much money it has and expects to spend in the following year) and general status (how are funded maintainers happy with their role, what is the status of finding new funding sources, etc.), along with additional context periodically to the Council, at least once every three months. This is so that the Council can evaluate the effectiveness of the funding, and make informed decisions when planning its own Project Priorities budget.
 
 ### Team membership
 [team-membership]: #team-membership
@@ -138,7 +138,7 @@ The Funding team selects its lead(s) amongst themselves.
 
 ### Affiliation limits
 
-> This section supersedes the affiliation limits defined in [RFC #3931][rfc-3931].
+> This section supersedes the affiliation limits defined in [RFC #3931](3931-rfmf-rust-foundation-maintainer-fund.md#funding-team-affiliation-limits).
 
 Funding team members are subject to affiliation limits, to avoid disproportionate influence of companies or other legal entities on its agenda. No more than one member of the Funding team may come from the same company, legal entity, or a closely related set of legal entities.
 
