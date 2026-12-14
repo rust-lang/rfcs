@@ -44,9 +44,9 @@ to the language.
 
 ### Use case 1: Dealing with padding
 
-If an operation requires integer types, currently it cannot be provided on data that contains
-padding. For instance, Rust only has atomic operations on integer types. It is therefore not
-possible to implement something like `Atomic<(u8, u16)>` by using `Atomic<i32>` under the hood.
+If an operation requires integer types, currently it cannot be soundly provided on data that
+contains padding. For instance, Rust only has atomic operations on integer types. It is therefore
+not possible to implement something like `Atomic<(u8, u16)>` by using `Atomic<i32>` under the hood.
 Similarly, it is not possible to debug-print the raw byte representation of some arbitrary type, as
 there may be padding in unknown places.
 
@@ -65,7 +65,8 @@ operations on such a speculatively loaded value.
 
 [spec-load]: https://github.com/llvm/llvm-project/pull/179642
 
-### Use case 3: safe access to C bitfields
+### Use case 3: access to C bitfields
+[use-case-c-bitfields]: #use-case-3-access-to-c-bitfields
 
 Suppose that we have a C library that defines a struct with bitfields:
 
@@ -108,6 +109,7 @@ fn main() {
     let order: *mut Order = unsafe { alloc_order(1, 1234, 56) };
     let qty = unsafe { &*order }.qty();
     assert_eq!(qty, 56);
+    // ... free the allocation ...
 }
 ```
 
