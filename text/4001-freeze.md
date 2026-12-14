@@ -198,8 +198,11 @@ turn a slice of uninitialized memory `&[MaybeUninit<u8>]` into a slice of
 initialized memory `&[u8]` without actually writing initialized values into the
 memory.
 
-If `T` contains any padding bytes, they are immediately turned into
-uninitialized bytes when the `MaybeUninit<T>` is returned from `frozen()`.
+Note that `MaybeUninit<T>` currently has padding if `T` has padding. Since the result of `frozen` is
+returned at that type, it follows that if `T` contains any padding bytes, they are immediately
+turned into uninitialized bytes when the `MaybeUninit<T>` is returned from `frozen()`. We may be
+able to [lift this limitation in the
+future](https://github.com/rust-lang/unsafe-code-guidelines/issues/518).
 
 ### Implementation
 
