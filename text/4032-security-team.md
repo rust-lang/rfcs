@@ -222,7 +222,7 @@ The team does NOT decide the actual fixes to vulnerabilities. It also does not o
 ##### Accountable for results
 
 - Every report sent to `security@rust-lang.org` is ultimately acknowledged and driven to resolution (which includes closing it as not actionable or rerouting it)
-   - This does not involve a specific timeline for this triage and remediation
+   - Response commitments to reporters are set by the team in the [Rust security policy](https://www.rust-lang.org/policies/security); beyond those, this does not involve a specific timeline for triage and remediation
 - If a coordinated disclosure is agreed upon, it is carried out as planned
 - The incident response content for the threat model is kept current
 - The security response process is documented and functional, including custody of the security team's security key and access to the shared secrets store
