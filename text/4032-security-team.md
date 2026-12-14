@@ -265,7 +265,7 @@ By consensus, usually in private per-response incident channels.
 - Proactive security for Project resources (GitHub Actions usage policy, CI hardening recommendations, publishing hygiene, spearphishing training)
 - Wider ecosystem security (RustSec/advisory-db operations, scanning and outreach for crates the Project does not itself depend on, malicious-crate response on crates.io)
     - This is the desired end state, but initially security-response remains responsible for high-impact ecosystem incidents, until `ecosystem-security` has the process and capacity to handle them
-    - The exception to this is if a report in ecosystem-security scope happens to arrive through the security-response inbox, in which case security-response is responsible for handing the incident off to ecosystem-security but not following it to completion.
+    - Once `ecosystem-security` can handle them, ecosystem-scope reports arriving through the security-response inbox are handed off, and security-response does not follow them to completion.
 - Building security tooling or detection systems
 
 #### Team Processes
