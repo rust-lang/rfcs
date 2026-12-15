@@ -58,8 +58,11 @@ No other macro or item can be placed inside of such an unsafe block.
 For every type of item except for macros this is enforced in the grammar.
 
 ```rust
+use std::arch::global_asm as my_asm;
 unsafe {
-  global_asm!(""); // allowed all editions
+  global_asm!(""); // allowed on all editions
+
+  my_asm!(""); // also allowed
 
   my_macro!(); // ERROR
 
