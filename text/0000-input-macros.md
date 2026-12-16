@@ -15,23 +15,14 @@ from standard input and writes output to standard output. This is
 well-established as a simple and fun way of learning and teaching Rust as a 
 new programming language. 
 
+Add two prompt macros, `input!` and `inputln!`, to the standard library. They
+print a formatted prompt and then read and parse one line from standard input
+using [`std::io::parse_line`][parse_line].
+
 ```rust
-print!("Please enter your name: ");
-let possible_name: Result<String, _> = input!(); // This could fail, for example 
-                                                 // if the user closes the input 
-                                                 // stream
-
-// Besides we can show a message to the user
-let possible_age: Result<u8, _> = input!("Please enter your age: "); 
-                                        // This could fail, for example if the 
-                                        // user enters a string instead of a 
-                                        // number in the range of u8
-
-// And yes, this is a result so we can handle errors like this
-let lastname: String = input!("Please enter your lastname: ")
-                        .expect("The lastname is required"); 
-                            // This could fail for example if the 
-                            // user enters a empty string
+let name: String = input!("Please enter your name: ")?;
+let age: u8 = input!("Hi {name}! How old are you? ")?;
+let color: String = inputln!("What's your favorite color, {name}?")?;
 
 // --- Another way to use the macro ---
 
@@ -49,62 +40,113 @@ impl FromStr for Price {
             return Err("String must have two parts".to_string());
         }
         let currency = parts[0].to_string();
-        let amount = parts[1].parse().unwrap();
+        let amount = match parts[1].parse() {
+            Ok(value) => value,
+            Err(_) => {
+              return Err("The amount should be a valid number".to_string())
+            },
+        };
         Ok(Price { currency, amount })
     }
 }
 
-let price: Price = input!("Please enter a price: ")?; 
-        // This could fail for example if the input is reading from a pipe and 
-        // we delete the file whose descriptor is being read while the
-        // program is running
-
+let price: Price = input!("Please enter a price: ")?;
+        // It will be parsed using parse_line(), provided 
+        // that the type implements FromStr
 ```
 
-The examples above demonstrate several ways to use the `input!` macro.
+`input!(...)` is `print!(...)` followed by `std::io::parse_line()`.
+`inputln!(...)` is `println!(...)` followed by `std::io::parse_line()`. Reading,
+flushing, trimming, parsing and the error type (`ParseLineError`) all come from
+`parse_line`. This RFC only adds the formatted prompt on top.
 
-In this macro, reaching EOF is consider an error case, so we return a `Result` 
-with an error type indicating the cause of the EOF. This approach makes error 
-handling straightforward and maintains consistent behavior.
+[parse_line]: https://github.com/rust-lang/rust/issues/167647
 
-Alternatively, the following can be used:
+# Background
+[background]: #background
+
+An earlier version of this RFC proposed both the reading/parsing logic and the
+macros, with its own `InputError` type, a `read_input_from` helper and a
+`try_input!` macro. Since then, the reading part has been settled separately:
+
+- [rust-lang/libs-team#970](https://github.com/rust-lang/libs-team/issues/970)
+  (accepted by libs-api) adds `std::io::parse_line` and `ParseLineError`.
+  Tracking issue: [rust-lang/rust#167647](https://github.com/rust-lang/rust/issues/167647),
+  implementation: [rust-lang/rust#167662](https://github.com/rust-lang/rust/pull/167662).
+- [rust-lang/libs-team#979](https://github.com/rust-lang/libs-team/issues/979)
+  proposes `BufRead::parse_line` and `BufRead::parse_lines` for other readers and
+  for reading until end of input.
+
+The API accepted in [rust-lang/libs-team#970](https://github.com/rust-lang/libs-team/issues/970) is:
 
 ```rust
-let name: Option<Price> = try_input!("Please enter a price: ")?;
+// in std::io
+pub fn parse_line<T: FromStr>() -> Result<T, ParseLineError<T::Err>>;
+
+#[derive(Debug)]
+pub enum ParseLineError<E> {
+    Io(io::Error),
+    Parse(E),
+    Eof,
+}
+
+impl<E: fmt::Display> fmt::Display for ParseLineError<E>;
+// `source()` returns the inner `io::Error` for `Io`
+impl<E: fmt::Display + fmt::Debug> Error for ParseLineError<E>;
+
+// Io stays as it is, Parse becomes InvalidData, Eof becomes UnexpectedEof
+impl<E> From<ParseLineError<E>> for io::Error
+where
+    E: Into<Box<dyn Error + Send + Sync>>;
 ```
 
-In this case, EOF is not treated as an error, but as a valid case represented by
-`None`. This allows handling EOF differently from other errors, since EOF 
-indicates the absence of a value rather than an error condition. This is why the 
-macro returns an `Option` type.
+As implemented in [rust-lang/rust#167662](https://github.com/rust-lang/rust/pull/167662), `parse_line`:
 
-**Note**: The behavior of the `input!` is intended to be intuitive, but the 
-`try_input!` may be useful in cases where more nuanced error handling is 
-required. The name `try_input!` is provisional and open to change or removal 
-based on further discussion and feedback.
+- flushes stdout, so text from `print!` shows up before the read,
+- reads one line from stdin, parsing it straight from the stdin buffer when the
+  whole line is already there, and falling back to `read_line` otherwise,
+- trims it with `str::trim` (both ends, all whitespace, including `\n` and
+  `\r\n`) and parses it once with `FromStr`, so `" 42 "` reads as `42` and
+  `"  Bob  "` as a `String` reads as `"Bob"`,
+- reports end of input only as `ParseLineError::Eof`, never as `Io`,
+- consumes the line even when parsing fails, so the next call reads the next
+  line,
+- reports a line that is not valid UTF-8 as `Io` with kind `InvalidData`, like
+  `read_line`.
 
-The behaviour of `try_input!` is similar to `input!` but its return 
-type is `Result<Option<T>, InputError>`. The `InputError` is a enum that 
-contains the error that could be returned by the `input!` macro. This design was 
-inspired by 
-[commet of Josh Tripplet](https://github.com/rust-lang/rfcs/pull/3196#issuecomment-972915603) 
-on [a previous RFC](https://github.com/rust-lang/rfcs/pull/3196). Handling EOF 
-as a distinct case (rather than an error) allows for more flexible error 
-handling, as EOF is not always an error but rather a less common scenario that 
-can be overlooked.
+This RFC is therefore reduced to the part that `parse_line` does not cover:
+showing a formatted prompt.
 
 # Motivation
 [motivation]: #motivation
 
-These macros could be especially useful for beginners, reducing the barrier to 
-entry for new Rustaceans. They would also make the language more approachable 
-and help lower the cognitive load when learning Rust.
+The motivation for an easy way to read input in general is covered in
+[libs-team#970](https://github.com/rust-lang/libs-team/issues/970): beginners
+meet buffers, `read_line`, `trim`, `parse` and flushing in chapter 2 of the Book,
+and real projects (`x setup` in rust-lang/rust, rustup, `cargo-credential`,
+Cloudflare's wrangler) carry their own copies of the same helper.
 
-For example, the second chapter of the Rust book introduces a guessing game and 
-demonstrates how to read input from the user. The current approach is not very 
-beginner-friendly and can be difficult to explain, especially concepts like 
-buffers. Using the `input!` macro would simplify this process and make it more 
-accessible.
+With `parse_line`, reading a value becomes:
+
+```rust
+print!("Guess a number: ");
+let guess: u32 = std::io::parse_line()?;
+```
+
+This RFC is about the prompt. Almost every interactive read is preceded by a
+prompt, and that prompt is often formatted with values the program already has:
+
+```rust
+print!("{player}, you have {hp} HP. Attack or flee? ");
+let action: Action = std::io::parse_line()?;
+```
+
+Text games, quizzes, small CLIs and exercises at the end of a "learn
+`$LANGUAGE`" guide all look like this. With the macros:
+
+```rust
+let action: Action = input!("{player}, you have {hp} HP. Attack or flee? ")?;
+```
 
 This functionality is highly requested by the community, we can find as 
 evidenced a [PR in Rust](https://github.com/rust-lang/rust/pull/75435) with 
@@ -144,352 +186,342 @@ trim the string and parse it into the type that we want.
 And this is a very common use case, we sometime read a string from the input
 but we want to parse it into a number or a struct.
 
-If we repeat this process many times in our code, we have a lot of boilerplate
-code that we can avoid with this macro. 
+Other languages give the read call an optional prompt for the same reason:
+Python's `input(prompt)`, Java's `IO.readln(prompt)` (added to make Java easier
+to learn), JavaScript's `prompt(message)`. Having `input!` take the same
+arguments as `print!` keeps the prompt and the read on one line and lets
+newcomers think of it as "`print!`, but it also reads the answer".
 
 # Guide-level explanation
 [guide-level-explanation]: #guide-level-explanation
 
-Explaining the idea is not a rabbit hole, it's a very basic idea.
-- We add a new macro `input!` that can be used to read input from the user in a 
-  more friendly way. This macro returns a `Result<T, InputError>`.
-- We add a new macro `try_input!` that can be used to read input from the user 
-  in a more friendly way but with a different behaviour, this macro return a 
-  `Result<Option<T>, InputError>`.
-- In both cases we must to accept a type `T` where `T` is a type who implement 
-  `FromStr` trait, so we can convert the input to the type that we want.
-- We must to specify the `InputError` type who must to be a enum that have three 
-  variants:
-    - `EOF` that is the error that we get when we reach the end of the input 
-      stream.
-    - `Parse(e)` that is the error that we get when we can't parse the input to 
-      the type that we want, `e` is the equivalent to a variable which type is 
-      `FromStr::Err`.
-    - `Io(e)` that is the error that we get when we have a IO error, `e` is the 
-      equivalent to a variable which type is `std::io::Error`.
+`input!` works like `print!`, then waits for the user to type a line and parses
+it into the type you ask for:
 
-# Reference-level explanation
-[reference-level-explanation]: #reference-level-explanation
-
-```rs
-use std::{fmt::Arguments, io::{self, BufRead, Write}, str::FromStr};
-
-/// A macro that:
-/// - optionally prints a prompt (with `print!`).
-/// - reads **one line** from stdin.
-/// - returns `Err(InputError::Eof)` if EOF is encountered.
-/// - returns `Err(InputError::Parse(e))` if the input cannot be parsed.
-/// - returns `Err(InputError::Io(e))` if an IO error occurs.
-///
-/// # Usage:
-/// ```no_run
-/// // No prompt
-/// let text: String = input!().unwrap();
-///
-/// // With prompt
-/// let name: String = input!("Enter your name: ").unwrap();
-///
-/// // Formatted prompt
-/// let user = "Alice";
-/// let age: String = input!("Enter {}'s age: ", user).unwrap();
-/// ```
-#[macro_export]
-macro_rules! input {
-    () => {{
-        $crate::read_input_from(
-            &mut ::std::io::stdin().lock(),
-            None,
-            $crate::PrintStyle::Continue,
-        )
-    }};
-    ($($arg:tt)*) => {{
-        $crate::read_input_from(
-            &mut ::std::io::stdin().lock(),
-            Some(format_args!($($arg)*)),
-            $crate::PrintStyle::Continue
-        )
-    }};
-}
-
-/// A macro that:
-/// - prints the prompt on its own line (with `println!`),
-/// - then reads one line,
-/// - returns `Err(InputError::Eof)` if EOF is encountered.
-/// - returns `Err(InputError::Parse(e))` if the input cannot be parsed.
-/// - returns `Err(InputError::Io(e))` if an IO error occurs.
-/// - otherwise parses into `String`.
-///
-/// # Usage:
-/// ```no_run
-/// let line: String = inputln!("What's your favorite color?").unwrap();
-/// ```
-#[macro_export]
-macro_rules! inputln {
-    () => {{
-        $crate::read_input_from(
-          &mut ::std::io::stdin().lock(), 
-          None, 
-          $crate::PrintStyle::NewLine
-        )
-    }};
-    ($($arg:tt)*) => {{
-        $crate::read_input_from(
-          &mut ::std::io::stdin().lock(), 
-          None, 
-          $crate::PrintStyle::NewLine
-        )
-    }};
-}
-
-/// A single function that:
-/// 1. Optionally prints a prompt (and flushes).
-/// 2. Reads one line from the provided `BufRead`.
-/// 3. Returns `Err(InputError::Eof)` if EOF is reached.
-/// 4. Parses into type `T`, returning `Err(InputError::Parse)` on failure.
-/// 5. Returns `Err(InputError::Io)` on I/O failure.
-pub fn read_input_from<R, T>(
-    reader: &mut R,
-    prompt: Option<Arguments<'_>>,
-    print_style: PrintStyle,
-) -> Result<T, InputError<T::Err>>
-where
-    R: BufRead,
-    T: FromStr,
-    T::Err: std::fmt::Display + std::fmt::Debug,
-{
-    if let Some(prompt_args) = prompt {
-        match print_style {
-            PrintStyle::Continue => {
-                // Use print! for no newline
-                print!("{}", prompt_args);
-            }
-            PrintStyle::NewLine => {
-                // Use println! for adding a newline
-                println!("{}", prompt_args);
-            }
-        }
-        // Always flush so the user sees the prompt immediately
-        io::stdout().flush().map_err(InputError::Io)?;
-    }
-
-    let mut input = String::new();
-    let bytes_read = reader.read_line(&mut input).map_err(InputError::Io)?;
-    
-    // If 0, that's EOF — return Eof error
-    if bytes_read == 0 {
-        return Err(InputError::Eof);
-    }
-
-    let trimmed = input.trim_end_matches(['\r', '\n'].as_ref());
-    trimmed.parse::<T>().map_err(InputError::Parse)
-}
-
-/// A unified error type indicating either an I/O error, a parse error, or EOF.
-#[derive(Debug)]
-pub enum InputError<E> {
-    /// An I/O error occurred (e.g., closed stdin).
-    Io(io::Error),
-    /// Failed to parse the input into the desired type.
-    Parse(E),
-    /// EOF encountered (read_line returned 0).
-    Eof,
-}
-
-/// Defines how the prompt should be printed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PrintStyle {
-    /// Print the prompt without a trailing newline (uses `print!`).
-    Continue,
-    /// Print the prompt with a trailing newline (uses `println!`).
-    NewLine,
-}
-
-impl<E: std::fmt::Display + std::fmt::Debug> std::fmt::Display for InputError<E> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            InputError::Io(e) => write!(f, "I/O error: {}", e),
-            InputError::Parse(e) => write!(f, "Parse error: {}", e),
-            InputError::Eof => write!(f, "EOF encountered"),
-        }
-    }
-}
-
-impl<E: std::fmt::Display + std::fmt::Debug> std::error::Error for InputError<E> {}
-```
-
-Another thing to consider is that the `input!` and `inputln!` macros just 
-delegate to the `read_input_from` function, which is the core of the
-implementation. This function is generic over the reader type and the type
-that we want to parse. Besides that, we have a `PrintStyle` enum that is used to
-determine how to print the prompt. The `PrintStyle` enum has two variants:
-- `PrintStyle::Continue` that is used to print the prompt without a trailing 
-  newline.
-- `PrintStyle::NewLine` that is used to print the prompt with a trailing
-  newline.
-It allow us to use the same function for both macros and to have a more
-ergonomic way to print the prompt.
-
-You can find the implementation in this [repository](https://github.com/Phosphorus-M/input-lib) or you can install it from crates.io with:
-
-```sh
-cargo install input-lib
-```
-
-# Drawbacks
-[drawbacks]: #drawbacks
-
-* Can lead to unnecessary buffer allocations in Rust programs when developers
-  don't realize that they could reuse a buffer instead. This could potentially
-  be remedied by a new Clippy lint.
-
-# Rationale and alternatives
-[rationale-and-alternatives]: #rationale-and-alternatives
-
-
-## Why should the macro trim newlines?
-
-We assume that the returned string will often be processed with 
-`FromStr::from_str`, for example it is likely that developers will attempt the 
-following:
-
-```rs
-let age: i32 = input!()?;
-```
-
-If `input()` didn't trim newlines the above would however always fail since
-the `FromStr` implementations in the standard library don't expect a trailing
-newline. Newline trimming is therefore included for better ergonomics, so that
-programmers don't have to remember to add a `trim` or a `trim_end_matches` call 
-whenever they want to parse the returned string. In cases where newlines have to 
-be preserved the underlying `std::io::Stdin::read_line` can be used directly 
-instead.
-
-This is the default behavior in Python and C# for give you a example, these 
-cases trim newlines by default. In Go, the `bufio.Reader.ReadString()` function
-does not trim newlines, but the `bufio.Scanner` type does. The `bufio.Scanner`
-type is the one that is used in the Go standard library for reading input
-from the console. The `bufio.Scanner` type is a higher level abstraction.
-
-## Why should the function handle EOF?
-
-If the function performs newline trimming, it also has to return an error when
-the input stream reaches EOF because otherwise users had no chance of detecting
-EOF. Handling EOF allows for example a program that attempts to parse each line
-as a number and prints their sum on EOF to be implemented as follows:
-
-```rs
-fn main() -> Result<(), InputError<ParseFloatError>> {
-    let mut sum = 0;
-    loop {
-        let result: Result<f64, _> = input!();
-        match result {
-            Ok(mut prices) => sum += prices,
-            Err(InputError::Eof) => {
-                println!("Oh no, EOF!");
-                break;
-            }
-            Err(e) => {
-                println!("Error: {:?}", e); // e could be a ParseFloatError
-                                            // or an IO error
-                return Err(e);
-            }
-        }
-    }
-    println!("{}", sum);
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let name: String = input!("What's your name? ")?;
+    let age: u8 = input!("How old are you, {name}? ")?;
+    println!("{name} will be {} next year", age + 1);
     Ok(())
 }
 ```
 
+- The type comes from the variable you assign to. Anything that implements
+  `FromStr` works, including your own types.
+- The line is trimmed at both ends before parsing, so `" 42 \n"` reads as `42`
+  and `"  Bob  "` reads as `"Bob"`.
+- The prompt is shown immediately, there is no need to flush stdout by hand.
+- The result is a `Result<T, ParseLineError<T::Err>>`:
+  - `ParseLineError::Parse(e)` if the text can't be parsed into `T`
+    (the line is still consumed),
+  - `ParseLineError::Eof` if there is no more input (for example Ctrl-D),
+  - `ParseLineError::Io(e)` for any other I/O error, including a line that is
+    not valid UTF-8.
+
+`inputln!` is the same, but the prompt goes on its own line, like `println!`:
+
+```rust
+let color: String = inputln!("What's your favorite color?")?;
+// What's your favorite color?
+// > (user types here)
+```
+
+When there is no prompt, call `std::io::parse_line()` directly.
+
+Because `Eof` is its own variant, a loop can stop cleanly on end of input with a
+single match arm:
+
+```rust
+use std::io::ParseLineError;
+
+let mut sum = 0.0;
+loop {
+    let price: Result<f64, _> = input!("Price (Ctrl-D to finish): ");
+    match price {
+        Ok(price) => sum += price,
+        Err(ParseLineError::Eof) => break,
+        Err(ParseLineError::Parse(e)) => println!("Not a number: {e}"),
+        Err(e) => return Err(e.into()),
+    }
+}
+println!("Total: {sum}");
+```
+
+The guessing game in chapter 2 of the Book would go from:
+
+```rust
+println!("Please input your guess.");
+
+let mut guess = String::new();
+
+io::stdin()
+    .read_line(&mut guess)
+    .expect("Failed to read line");
+
+let guess: u32 = guess.trim().parse().expect("Please type a number!");
+```
+
+to:
+
+```rust
+let guess: u32 = inputln!("Please input your guess.").expect("Please type a number!");
+```
+
+# Reference-level explanation
+[reference-level-explanation]: #reference-level-explanation
+
+Both macros are exported from `std` like `print!` and `println!`, and are
+available without imports.
+
+```rust
+#[macro_export]
+#[allow_internal_unstable(print_internals)]
+macro_rules! input {
+    () => {
+        $crate::io::parse_line()
+    };
+    ($($arg:tt)*) => {{
+        $crate::io::_print($crate::format_args!($($arg)*));
+        $crate::io::parse_line()
+    }};
+}
+
+#[macro_export]
+#[allow_internal_unstable(print_internals, format_args_nl)]
+macro_rules! inputln {
+    () => {{
+        $crate::print!("\n");
+        $crate::io::parse_line()
+    }};
+    ($($arg:tt)*) => {{
+        $crate::io::_print($crate::format_args_nl!($($arg)*));
+        $crate::io::parse_line()
+    }};
+}
+```
+
+Semantics:
+
+- The prompt is written exactly as `print!` / `println!` would write it, with the
+  same formatting syntax and the same behavior on write failure.
+- Everything after the prompt is `std::io::parse_line()`: flushing stdout,
+  reading one line from the global `Stdin` buffer, trimming, parsing with
+  `FromStr`, and returning `ParseLineError` on failure. Any future change to
+  `parse_line` (for example the trimming rule) applies to the macros too.
+- The return type is `Result<T, ParseLineError<<T as FromStr>::Err>>`, with `T`
+  inferred from the context.
+- Like `parse_line`, the macros lock stdin for the read, and stdin stays locked
+  while `T::from_str` runs. Calling them while the current thread holds a
+  `StdinLock` won't return (it may deadlock or panic); use `BufRead::parse_line`
+  on the lock instead
+  ([libs-team#979](https://github.com/rust-lang/libs-team/issues/979)).
+- Reads go through the shared `Stdin` buffer, so input typed ahead of a prompt
+  is not lost between calls.
+- As with `read_line`, there is no limit on line length.
+
+[Phosphorus-M/input-lib](https://github.com/Phosphorus-M/input-lib) implements
+these macros exactly as described here, on top of a copy of `parse_line` and
+`ParseLineError`, so they can be tried on stable Rust:
+
+```sh
+cargo add input-lib
+```
+
+[bazylhorsey/prompt-rust](https://github.com/bazylhorsey/prompt-rust)
+([crates.io](https://crates.io/crates/prompt-rust)), the crate `parse_line` came
+from, also provides prompt macros.
+
+# Drawbacks
+[drawbacks]: #drawbacks
+
+- Two more macros in the prelude, for something that is two lines without them.
+- `input!("...")` hides that a flush and a read happen, which may surprise
+  people later when they switch to `Stdin::read_line` and the prompt stops
+  showing up before the read.
+- A write failure on the prompt panics (like `print!`) instead of returning
+  `ParseLineError::Io`. See [unresolved questions](#unresolved-questions).
+
+# Rationale and alternatives
+[rationale-and-alternatives]: #rationale-and-alternatives
+
+## Why a macro?
+
+The only reason for a macro is the formatted prompt. Reading and parsing is a
+plain function (`parse_line`). Accepting `print!`-style arguments without an
+allocation or `format_args!` at the call site is something only a macro can do
+in Rust today. Alternatives:
+
+- `parse_line_with_prompt(prompt: &str)`: forces `&format!(...)` for any
+  dynamic prompt, and is not shorter than `print!` + `parse_line()`.
+- `parse_line_with_prompt(format_args!(...))`: works, but is more noise than the
+  two-line version it replaces.
+- No prompt support at all, only `parse_line`: this is a valid outcome. This RFC
+  argues the prompt is common enough to deserve sugar.
+
+## "Prompt and input are separate concerns"
+
+They stay separate. `print!` prints, `parse_line` reads, and both are usable on
+their own. `input!` is only shorthand for using them together. Because the
+expansion is literally `print!` + `parse_line()`, there is nothing new to learn
+about either one.
+
+## Why drop `try_input!`?
+
+The earlier version had `try_input!`, returning `Result<Option<T>, _>` so EOF
+could be handled as `None`. With `ParseLineError::Eof` being its own variant,
+matching on EOF is already a single arm. Reading until end of input is covered
+by `BufRead::parse_lines`
+([libs-team#979](https://github.com/rust-lang/libs-team/issues/979)), which
+stops at EOF instead of yielding an error.
+
+## Why not a dedicated input trait instead of `FromStr`?
+
+`parse_line` already settled on `FromStr`, and the macros follow it. Parsing
+collections, tuples or structured input (`scan!`-style `"{x}, {y}"`) needs its
+own design and is out of scope. The common competitive-programming formats can
+be handled with what exists: one value per line works directly; several values
+per line can be read as a `String` and split; for an array length followed by
+the elements on the next line, the length can simply be ignored:
+
+```rust
+let _len: usize = input!()?;
+let line: String = input!()?;
+let items: Vec<u32> = line
+    .split_whitespace()
+    .map(str::parse)
+    .collect::<Result<_, _>>()?;
+```
+
+## Why not ship it as a crate?
+
+It has been: [prompt-rust](https://crates.io/crates/prompt-rust),
+[input-lib](https://github.com/Phosphorus-M/input-lib) and
+[input-macro](https://github.com/sunsetkookaburra/input-macro) implement these
+macros, and [text_io](https://crates.io/crates/text_io),
+[promptly](https://crates.io/crates/promptly) and
+[read_input](https://crates.io/crates/read_input) cover similar ground. The
+point of putting it in `std` is the same as for `parse_line`: beginners should
+not have to pick a crate in chapter 2 of the Book.
+
+## Unbounded input
+
+The macros read a line the same way `read_line` does, with no size limit. They
+target interactive programs. Programs that read untrusted input should use
+`BufRead` with `take` or similar.
+
 ## What is the impact of not doing this?
-If this RFC is not accepted, the current way of reading input from the user
-will remain the same. This means that new Rustaceans will have to learn how to
-use the `std::io::Stdin::read_line` function and how to handle the `Buffer`
-and the `String` types. This can be a barrier to entry for new Rustaceans and
-it can make the language less friendly. 
 
-This RFC was presented as a pre-RFC at a [Rust Argentina meetup](https://rust-lang.ar/p/2025-april/), 
-where it received positive feedback, particularly from attendees new to Rust 
-(many with backgrounds in NodeJS, Python, and Go). They found the current 
-approach to reading input in Rust complex and not very user-friendly, and were 
-enthusiastic about the proposed macros.
+`parse_line` is useful on its own and lands regardless. Without this RFC,
+prompting stays two lines: `print!(...)` then `parse_line()`. That is
+acceptable, but every interactive example in docs and tutorials will repeat the
+pair.
 
-They were not too happy with the current way of reading input from the user. 
-They think that it was too complex and not too friendly. 
-
-The presentation can be found [here](https://youtu.be/CjZq93pzOkA?t=4080) (in 
-Spanish)
-And yes, the guy with the black shirt with the Rust logo is me (👋).
-
-## Could this be done in a library or macro instead? 
-
-Well yes, but I think that this is a good idea to have it in the standard
-library. I think that this is a good idea to have it in the standard library
-because it is a common use case and it is a good idea to have it in the
-standard library to make the language more friendly.
-
-Another way that we could consider this is added like a pseudo oficial library 
-like `rand` which is not in the standard library but is recommended by the Rust 
-team and the oficial documentation as the book does it.
+This proposal was presented at a
+[Rust Argentina meetup](https://rust-lang.ar/p/2025-april/)
+([recording, in Spanish](https://youtu.be/CjZq93pzOkA?t=4080)). Attendees new to
+Rust, mostly coming from Node.js, Python and Go, found the current way of
+reading input hard to follow and liked the idea of a prompt macro.
 
 # Prior art
 [prior-art]: #prior-art
 
-Python has `input()`, Ruby has `gets`, C# has `Console.ReadLine()`
-... all of these return a string read from standard input.
+Other languages:
 
-Some behaviors are different, for example:
-- Python's `input()` returns a string, but if the input is EOF
-  it raises an `EOFError` exception.
-- Ruby's `gets` returns `nil` if the input is EOF.
-- C#'s `Console.ReadLine()` returns `null` if the input is EOF.
-- Go's `bufio.Reader.ReadString()` returns an error if the input is EOF.
-- Java's `readln` returns an `null` if the input is EOF.
+- Python's `input(prompt)` prints the prompt, returns the line without the
+  newline, and raises `EOFError` on EOF.
+- Java's `IO.readln(prompt)` / `Console.readln(prompt)` print the prompt and
+  return the line, or `null` on EOF.
+- Ruby's `gets` returns `nil` on EOF. There is no built-in prompt argument.
+- C#'s `Console.ReadLine()` returns `null` on EOF. There is no prompt argument.
+- Go's `bufio.Reader.ReadString` returns an error on EOF and does not trim, while
+  `bufio.Scanner` trims and stops at EOF.
+- JavaScript's `prompt(message)` in browsers shows a dialog and returns `null` if
+  cancelled ([spec](https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-prompt-dev)).
 
-Maybe a thing to have in mind is that in JavaScript we have the `prompt` function
-but this function in the case of the browser enable a little dialog when we 
-select cancel this dialog we receive a `null` value.
-This is a [specification in JavaScript](https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-prompt-dev).
+Rust crates:
+
+- [prompt-rust](https://github.com/bazylhorsey/prompt-rust), the base of
+  libs-team#970 and the macros in this RFC.
+- [input-lib](https://github.com/Phosphorus-M/input-lib), the implementation of
+  this RFC.
+- [input-macro](https://github.com/sunsetkookaburra/input-macro)
+- [text_io](https://crates.io/crates/text_io),
+  [promptly](https://crates.io/crates/promptly),
+  [read_input](https://crates.io/crates/read_input),
+  [prompted](https://github.com/BartMassey/prompted)
+- Structured input: [scan-rules](https://github.com/DanielKeep/rust-scan-rules),
+  [scanf](https://github.com/jhg/scanf-rs),
+  [scan_fmt](https://github.com/wlentz/scan_fmt),
+  [rust-si](https://github.com/oli-obk/rust-si)
+
+Previous proposals:
+
+- [rfcs#67](https://github.com/rust-lang/rfcs/pull/67) (2014), `scan!` and `scanln!`
+- [Pre-RFC: input macro](https://internals.rust-lang.org/t/pre-rfc-input-macro/527)
+- [rust#75435](https://github.com/rust-lang/rust/pull/75435) (2020), `std::io::input`
+- [rfcs#3183](https://github.com/rust-lang/rfcs/pull/3183) (2021), Console Input Simplified
+- [rfcs#3196](https://github.com/rust-lang/rfcs/pull/3196) (2021), `std::io::inputln()`
+- [libs-team#207](https://github.com/rust-lang/libs-team/issues/207) (2023), `Stdin::parse_line`
+- [libs-team#970](https://github.com/rust-lang/libs-team/issues/970) (2026), `std::io::parse_line` (accepted)
+- [libs-team#979](https://github.com/rust-lang/libs-team/issues/979) (2026), `BufRead::parse_line` and `parse_lines`
 
 # Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
-> What parts of the design do you expect to resolve through the RFC process
-> before this gets merged?
-
-Should the function additionally be added to `std::prelude`, so that beginners
-can use it without needing to import `std::io`?
+- Should a failure to write the prompt panic like `print!`, or be returned as
+  `ParseLineError::Io`? Returning it would need a different expansion than
+  `print!`, and `println!` itself panics on a broken pipe.
+- Should `input!()` with no arguments be accepted, given that it is just
+  `parse_line()`? Accepting it mirrors `println!()`, rejecting it leaves one
+  way to read without a prompt.
+- Naming: `input!` / `inputln!`, or something closer to `parse_line` such as
+  `prompt!` / `promptln!`? Is it clear enough that the `ln` in `inputln!`
+  applies to the prompt and not to the input?
+- The trimming rule is still an open question in the `parse_line` tracking
+  issue. [rust-lang/rust#167662](https://github.com/rust-lang/rust/pull/167662) 
+  uses `str::trim`, which drops spaces at the edges of a
+  `String` and makes a lone space unreadable as a `char`. The alternative is to
+  strip only the line ending.
 
 # Future possibilities
 [future-possibilities]: #future-possibilities
 
+- Chapter 2 of the Book could use `inputln!` or `parse_line`, and introduce
+  `String` buffers, borrowing and `read_line` later.
+- An `einput!` variant writing the prompt to stderr, for programs whose stdout
+  is piped.
+- Structured input (`scan!`) and `FromStr`-like parsing for tuples and
+  collections, each in its own RFC.
+
 Once this RFC is implemented:
 
 * The Chapter 2 of the Rust book could be simplified
-  to introduce mutability and borrowing in a more gentle manner.
+to introduce mutability and borrowing in a more gentle manner.
 
-  In the current version of the book, the code looks like this:
-  ```rust
-  let mut guess = String::new();
+In the current version of the book, the code looks like this:
+```rust
+let mut guess = String::new();
 
-  io::stdin()
-      .read_line(&mut guess)
-      .expect("Failed to read line");
+io::stdin()
+    .read_line(&mut guess)
+    .expect("Failed to read line");
 
-  let guess: u32 = guess.trim().parse().expect("Please type a number!");
+let guess: u32 = guess.trim().parse().expect("Please type a number!");
 
-  println!("You guessed: {guess}");
-  ```
+println!("You guessed: {guess}");
+```
 
-  With the new macros, it could be simplified to:  
+With the new macros, it could be simplified to:  
 
-  ```rust
-  let guess: u8 = input!().expect("Please type a number!");
-  println!("You guessed: {guess}");
-  ```
+```rust
+let guess: u8 = input!().expect("Please type a number!");
+println!("You guessed: {guess}");
+```
 
 * Clippy might also introduce a lint to tell users to avoid unnecessary
-  allocations due to repeated `inputln()` calls and suggest
-  `std::io::Stdin::read_line` instead.
+allocations due to repeated `inputln()` calls and suggest
+`std::io::Stdin::read_line` instead.
 
 With this addition Rust might lend itself more towards being the first
 programming language for students.
