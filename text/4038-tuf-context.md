@@ -5,347 +5,326 @@
 - Rust Issue: N/A
 
 ## Summary
+
 [summary]: #summary
 
-The Rust Project distributes toolchains through rustup and crates through
-crates.io. Nothing is currently signed and clients trust what the CDN serves.
-
-The goal of this RFC series is to enable everyone to download Rust toolchains
-and crates without trusting the server hosting the content, using
-[The Update Framework][tuf] (TUF).
-
-This RFC sets out the properties that signed mirroring needs, shows
-how those properties led to a design that is TUF-shaped, and explains why the
-alternatives were not chosen.
-
-**This RFC does not propose any changes to code or infrastructure directly.**
-It asks the project to agree on the [goals][goals] that any design for signed
-distribution has to meet, and on TUF as the framework the rest of the series
-builds on, including [where the series departs from it][how-the-series-uses-tuf].
-Feedback on those choices, such as the threat model, the goals, or the
-cryptography, is welcome.
-
-The series:
-
-- RFC 4038: TUF context (this RFC).
-- [RFC 4039](https://github.com/rust-lang/rfcs/pull/4039): Rust Project TUF repository: roles, key custody, the quorum and rotation.
-- [RFC 4040](https://github.com/rust-lang/rfcs/pull/4040): Merkle tree index for sparse registries.
-- [RFC 4041](https://github.com/rust-lang/rfcs/pull/4041): Signed registry index: signing crates.io's `config.json`.
-- [RFC 4042](https://github.com/rust-lang/rfcs/pull/4042): Channel manifest layout and signing.
-- [RFC 4043](https://github.com/rust-lang/rfcs/pull/4043): Signed rustup releases and self-update.
+Proposes using [The Update Framework][tuf] (TUF) to cryptographically sign
+releases of the Rust toolchain and the crates.io index. This RFC only gives an
+overview of the plan to use TUF and explains why TUF was chosen over the many
+alternatives that have been proposed or explored. Other RFCs in this series go
+into more detail.
 
 [tuf]: https://theupdateframework.io/
 
-### Scope
-[scope]: #scope
+## RFC series
 
-The series covers toolchain distribution (channel manifests and rustup's
-self-update), the crates.io index and through its checksums `.crate` files,
-and the keys, people and processes that sign both.
+This is part of a series of RFCs to adopt The Update Framework for the Rust
+Project.
 
-It does not cover signatures from crate authors, build provenance,
-registries other than crates.io, or the existing GPG signatures. See
-[Future possibilities][future-possibilities].
+Since adding signing touches areas owned by many teams, splitting the RFC into a
+series makes it easier to get the required approvals and helps keep the
+discussion focused on the relevant areas.
 
-### Teams and approval
-[approval]: #approval
+**This RFC does not propose any changes to code or infrastructure directly.** It
+focuses on the motivations for signing, the requirements that any signing system
+must meet, and how using TUF meets these goals. The rest of the RFC series
+builds on this and goes into detail about the changes needed to implement TUF
+for the Rust Project.
 
-| RFC | Change | Proposed approvers |
-| --- | --- | --- |
-| 4038 | None directly. | The new security team group. |
-| 4039 | Infra owns the repository. Security team owns tools. The Leadership Council appoints the root quorum. Infra provides storage, KMS keys and the CDN. | Security, and the Leadership Council for the root quorum. |
-| 4040, 4041 | crates.io maintains the Merkle tree and signs `config.json`. Cargo verifies both. | Cargo and crates.io. |
-| 4042 | Release automation publishes and signs channel manifests. | Release and rustup. |
-| 4043 | rustup verifies manifests and self-updates. | Rustup. |
+- RFC 4038: TUF context (this RFC). (t-security, pending formation)
+- [RFC 4039](https://github.com/rust-lang/rfcs/pull/4039): Rust Project TUF
+  repository: roles, key custody, the quorum and rotation. (t-infra,
+  t-leadership-council for quorum selection)
+- [RFC 4040](https://github.com/rust-lang/rfcs/pull/4040): Merkle tree index for
+  sparse registries. (t-cargo, t-crates-io)
+- [RFC 4041](https://github.com/rust-lang/rfcs/pull/4041): Signed registry
+  index: signing crates.io's `config.json`. (t-cargo, t-crates-io)
+- [RFC 4042](https://github.com/rust-lang/rfcs/pull/4042): Channel manifest
+  layout and signing. (t-release, t-rustup)
+- [RFC 4043](https://github.com/rust-lang/rfcs/pull/4043): Signed rustup
+  releases and self-update. (t-rustup)
 
-## Changes from RFC 3724
-[changes]: #changes-from-rfc-3724
+This RFC series was developed as part of the [Implement Verifiable Mirroring
+Prototype][project-goal] Project Goal.
 
-This series supersedes [RFC 3724][rfcs#3724], which proposed a complete design
-in one document.
+[project-goal]: https://goals.rust-lang.org/2026/mirroring.html
 
-| RFC 3724 | Now | RFC |
-| --- | --- | --- |
-| Two TUF repositories, with crates.io and release team quorums. | One repository with delegations ([1][f-one-repo]). Automation keys, not team quorums ([1][f-org-chart], [2][f-release]). | 4039, 4041, 4042 |
-| Every index file is a TUF target, with TAP 16 as an open question. | The index is a Merkle tree, and only `config.json`, holding its root hash, is signed ([1][f-tap16], [2][f-consistency]). | 4040, 4041 |
-| tuf-on-ci and AWS KMS. | tuf-on-ci's workflow, with [tufops] as the tool. The cloud provider is open. | 4039 |
-| Shared state in `~/.cargo/tuf`, and a `cargo-tuf-lib` over `rust-tuf`. | Each tool keeps its own state, and both use a TUF client library owned by the signing team ([1][f-state], [2][f-lib]). | 4039, 4041, 4043 |
+## Motivation
 
-Other review feedback, and where it is answered:
+[motivation]: #motivation
 
-- State the goals and compare TUF with binary transparency
-  ([1][f-goals]): [Why TUF][why-tuf].
-- A PKI is costly, and PyPI did not deploy PEP 458 ([1][f-bt], [2][f-pypi]):
-  [Operating costs][costs], and RFC 4039's threat model for keys and owning team.
-- Quorum availability, key threat model, catastrophic loss, and ownership
-  ([1][f-annual], [2][f-key-threats], [3][f-catastrophe], [4][f-owner]):
-  RFC 4039.
-- Distributions need a long-lived key ([1][f-distros]): out of scope.
-- "Target" already means something in Rust ([1][f-target]):
-  [Terminology][terminology].
+Clients such as `cargo` and `rustup` currently fully trust the servers and CDNs
+when downloading crates from crates.io or releases of the Rust toolchain. While
+both these tools do support downloading from unofficial mirrors, the user must
+fully trust the source, as there is no way to verify that the contents match
+what is being published from official sources.
 
-[f-goals]: https://github.com/rust-lang/rfcs/pull/3724#issuecomment-2456004029
-[f-bt]: https://github.com/rust-lang/rfcs/pull/3724#issuecomment-2452147113
-[f-pypi]: https://github.com/rust-lang/rfcs/pull/3724#issuecomment-2456015334
-[f-one-repo]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1825182609
-[f-org-chart]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1937916258
-[f-release]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1825189248
-[f-tap16]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1939829741
-[f-consistency]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1830082853
-[f-state]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1825099388
-[f-lib]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1825098299
-[tufops]: https://github.com/rf-signing-experiment/tufops
-[f-annual]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1825169640
-[f-key-threats]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1937829355
-[f-catastrophe]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1829096351
-[f-owner]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1862067372
-[f-distros]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1865871804
-[f-target]: https://github.com/rust-lang/rfcs/pull/3724#discussion_r1825901043
+There are two main initial cases for mirrors: regions with slower access to
+official sources (like China), and large CI providers (like GitHub). Adding
+mirrors will improve performance for users, and save bandwidth costs for the
+Rust Project.
 
-### Terminology
-[terminology]: #terminology
+## Goals
 
-TUF terms follow the [TUF specification][tuf-spec].
+[goals]: #goals
 
-- **Role**: a named set of keys and a threshold (how many must sign, as in
-  "3-of-5"). *Delegated roles* are trusted for target paths matching patterns.
-- **Target**: a file the repository vouches for, by path, length and hashes.
-  Compilation targets are called *target triples*.
-- **Online key**: a key held in a cloud key management service (KMS), used by
-  automation. **Offline key**: a key on a person's hardware token.
-- **Quorum**: the people holding a role's offline keys. The *root quorum*
-  holds the root role's keys. There is no single root key.
+These are the key requirements when selecting a signing framework that enables
+clients to trust that the content served from a mirror is current and matches
+official sources.
 
-[tuf-spec]: https://theupdateframework.github.io/specification/latest/
-
-## Background
-[background]: #background
-
-**Toolchains.** Release automation uploads toolchains to
-`static.rust-lang.org`, behind a CDN. A channel manifest, such as
-`dist/channel-rust-stable.toml`, lists every component with its SHA-256 hash,
-so it is the root of integrity for a toolchain. rustup fetches it over HTTPS.
-The `.sha256` file beside it comes from the same server, and rustup does not
-check the GPG `.asc` signatures. rustup's self-update downloads and runs a new
-`rustup-init` with no signature check.
-
-**Crates.** Cargo reads the crates.io index through the sparse protocol. Each
-index file lists a crate's versions with the checksum of each `.crate` file,
-so whoever controls the index controls what users build. Each index file is
-fetched and cached separately, and nothing ties them to one moment in time.
-
-**TUF** is a specification for securing software updates, used by sigstore,
-Datadog, AWS Bottlerocket and others. A TUF repository publishes signed
-metadata for four top-level roles:
-
-- **root** lists the keys and thresholds of every top-level role. A client
-  ships with a root, and accepts a new one only if a threshold of both the old
-  and new keys sign it. The root role is a list of keys held by different
-  people, not a single key.
-- **targets** lists files by length and hash, and delegates path patterns to
-  other roles.
-- **snapshot** pins one version of every targets metadata file, and
-  **timestamp** names the current snapshot and expires quickly.
-
-Clients check signatures, thresholds, versions (no rollback) and expiry (no
-indefinite freeze) at each step.
+1. **Integrity**: Files are delivered exactly as originally published.
+2. **Freshness**: No withholding changes.
+3. **Consistency**: No mix-and-match, serving content from different points in
+   time.
+4. **No rollback**: Clients do not accept an older state than what has been
+   seen.
+5. **Recovery**: Any key can be easily replaced without a new client release.
+6. **No single root of trust**: Trust is delegated to a quorum so no one person
+   or key can compromise the system.
+7. **Performance**: Must be good enough to be enabled by default without a
+   significant negative impact for most users. Ideally, performance is improved
+   by fast mirrors.
 
 ## Threat model
+
 [threat-model]: #threat-model
 
-**Attackers in the delivery path**, such as a compromised CDN or mirror, a
-network attacker with a mis-issued certificate, or a corporate proxy, can serve
-any bytes for any URL.
+Attackers can control all data being sent to the client. For example: a
+compromised mirror, or a network attacker with a compromised TLS certificate
+(the recent eMudhra issue, for example).
 
-| Threat | Result |
-| --- | --- |
-| Serve a modified manifest, rustup binary, index file or `.crate` file. | Rejected: every file is checked against signed hashes. |
-| Serve an older manifest or index (rollback), for example to hide a yank. | Rejected: versions never decrease. |
-| Keep serving the same metadata (freeze). | Bounded: metadata expires. |
-| Mix files from different points in time. | Rejected: one signed hash covers the index; TUF snapshots cover the manifests. |
-| Serve endless data. | Bounded: clients know each file's size limit. |
+Attackers can compromise less than a threshold of hardware keys (for example,
+watching a user typing the PIN and then stealing the hardware token).
 
-**Compromised keys:**
+Compromise of access to an online KMS key should minimize the damage to only
+what that specific key is allowed to sign. Quickly rotating the key must be
+simple and require no client action.
 
-| Threat | Result |
-| --- | --- |
-| An online key is stolen or misused. | The attacker can sign only that key's roles until the quorum rotates it. Signatures are public. |
-| Fewer than a threshold of root keys are lost or stolen. | The remaining quorum rotates them out. |
-| A threshold of root keys is lost or stolen. | No automatic recovery. Clients are updated by other means (RFC 4039). |
+Out of scope:
 
-**Out of scope:** malicious crates published normally (though yanks reach every
-client within the expiry window), a compromised crates.io or release system
-signing what it is given, a compromised client machine, and the first
-download of rustup, which is trusted on first use.
+- Compromise of the release process, leading to a compromised release.
+- Compromise of crates.io, leading to a compromised index.
+- Malicious crates published by users to crates.io.
+- Initial download of rustup (trusted on first use).
+- Compromise of a threshold of root hardware tokens.
+- Compromised client.
 
-## History
-[history]: #history
+## Rationale and alternatives
 
-- **[rfcs#2474] (2018)** and **[withoutboats/rfcs#7] (2019)**: key rotation
-  for registries, and a draft of TUF for crates.io.
-- **[rfcs#3403] (2023)**: sigstore for signing crates, addressing who
-  published a crate rather than repository integrity.
-- **[rfcs#3579] (2024)**: an X.509 PKI with a quorum-held root. Reviewers
-  asked for an established framework, and it was closed in favour of TUF.
-- **[RFC 3724][rfcs#3724] (2024)**: a complete TUF design in one RFC,
-  evolved into this series.
-- **Project goals** for [2025h1][goal-2025h1] (consensus) and
-  [2026][goal-2026] (a trial implementation).
+- **HTTPS only (today)**: use the web's PKI to trust the CDN certificates. Once
+  a mirror is used, meets none of the goals.
+- **Detached signatures**: use GPG or similar signatures on each file. Meets
+  integrity requirements, but freshness would require short expirations and
+  rapidly re-signing signature files.
+- **A purpose-built PKI**: RFC 3579 proposed this. To meet all goals it requires
+  re-inventing most of TUF, which is already established.
+- **sigstore**: binds artifacts to OIDC identities using a transparency log. It
+  is better suited to author signing rather than a central index like crates.io.
+  sigstore itself distributes its roots using TUF.
+- **Binary transparency**: a signed, append-only log such as Go's checksum
+  database. Does not work well for a mutable index like crates.io, which has
+  edits such as `yank` events. Usually uses a single online key.
 
-Prior art includes [PEP 458] (TUF for PyPI, never fully deployed), TUF for
-RubyGems and Hackage, [sigstore root-signing] (the model for RFC 4039's
-process), and Go's [checksum database][go-sumdb].
+| Goal                    | HTTPS mirror | Detached signatures          | sigstore                      | Binary transparency              | TUF                     |
+| ----------------------- | ------------ | ---------------------------- | ----------------------------- | -------------------------------- | ----------------------- |
+| Integrity               | No           | Yes                          | Yes                           | Yes                              | Yes                     |
+| Freshness               | No           | No, unless short expirations | No                            | Yes, with timed checkpoints      | Yes, timestamp role     |
+| Consistency             | No           | No                           | No                            | Yes                              | Yes, snapshot role      |
+| No rollback             | No           | No                           | No                            | Yes                              | Yes                     |
+| Recovery                | n/a          | No                           | Yes, through its own TUF root | No                               | Yes                     |
+| No single root of trust | n/a          | No                           | Yes, through its own TUF root | No, witnesses only detect misuse | Yes, through thresholds |
+| Performance             | Yes          | Yes                          | Yes                           | Yes                              | Yes, through RFC 4040   |
+
+## TUF
+
+### Terminology
+
+[terminology]: #terminology
+
+**TUF** is a specification for securing software update systems. A TUF
+repository publishes signed metadata for four top-level roles and additional
+delegated roles.
+
+**TUF roles:**
+
+- **root role**: TUF metadata document that lists the keys and thresholds for
+  all top-level roles. There is no "root key" -- if the root role is signed by a
+  threshold of trusted keys, then the role is trusted.
+- **snapshot role**: Lists the current version of all roles. Ensures consistency
+  and prevents mix-and-match attacks.
+- **timestamp role**: Pins the current version of the snapshot role. Has a short
+  expiration to ensure freshness.
+- **targets role**: Lists targets with their hash and size. Can delegate path
+  patterns to delegated roles. Ensures integrity.
+- **delegated roles**: Same format as the targets role, listing targets with
+  hashes and size. Can sub-delegate to additional delegated roles.
+
+**TUF target**: A single file distributed by TUF.
+
+**Online key**: A signing key held in a cloud key management service (KMS),
+usable by automation to sign.
+
+**Offline key**: A key on a person's hardware token such as a YubiKey.
+
+**Quorum**: The group of people holding offline keys. Once a threshold of
+members signs a role (such as the root role), it becomes trusted.
+
+**Channel manifest**: All components of a Rust release listed in a `toml` file.
+Hosted on `static.rust-lang.org`. Includes hashes of release archives.
+
+**crates.io index**: JSON metadata about all crates published to crates.io.
+Hosted on `index.crates.io`. Includes hashes of `.crate` files.
+
+### How TUF is used
+
+[how-tuf-is-used]: #how-tuf-is-used
+
+TUF provides the framework. This is how it's used in order to meet the goals.
+
+- Channel manifest files are stored as TUF targets (RFC 4042). The manifests are
+  separated into several delegated roles so the project can control signing
+  policy for each role. Since the channel manifest files list all files and
+  hashes in the release, the entire release is protected.
+- The crates.io index is not stored directly in TUF. Listing all crates directly
+  in TUF results in unacceptable performance. Instead this series proposes an
+  extension to the sparse registry protocol that uses a merkle tree (RFC 4040).
+  The root of the merkle tree is then signed by a key distributed with TUF (RFC
+  4041).
+- Clients access the TUF repository as static files hosted on a CDN.
+- The TUF repository is managed as a GitHub repository, using Pull Requests and
+  CI to give visibility into changes (RFC 4039). A new CLI tool (called `tufops`
+  in the prototype) is used to interact with the repository.
+
+### Why is the crates.io index not directly in TUF?
+
+Securing crates.io must be done carefully to keep acceptable performance.
+Storing the entire crates.io index would require a TUF target for each published
+crate, which was unacceptable in prototyping.
+
+- Each publish requires an update of the targets, snapshot, and timestamp roles.
+- The targets role becomes very large since it lists each crate and hash. TUF
+  has a feature to split the targets role into many delegated roles by path hash
+  prefix; however this results in a very large number of delegated roles.
+- If using path hash prefixes, the snapshot file becomes large, since it must
+  list all delegated role files. There is a proposal (TAP 16) that attempts to
+  mitigate this by using a merkle tree, but no implementations exist.
+- Additionally, since TUF's default format uses JSON, storing a very large
+  number of targets is inefficient.
+
+Separately, crates.io is facing continued scaling issues with the existing git
+index. Most clients (like `cargo`) are using the sparse protocol, but clients
+that need to enumerate the set of crates, or see what changed since the last
+poll, continue to use the git index. The new solution needs to solve both these
+issues to help move the git index closer to deprecation.
+
+Using an extension to the sparse protocol where index files are stored in a
+content-addressed merkle tree allows the protocol to be efficient, with the
+prototype showing less than 20% time overhead for most cases.
+
+The difficult parts of trusted key management and rotation are still handled by
+TUF.
+
+### Operating costs
+
+[costs]: #operating-costs
+
+- Additional cloud costs for KMS, storage, and bandwidth.
+- YubiKeys for quorum members.
+- Time cost of quorum operations: performing at least one offline signing per
+  year.
+- Ongoing costs for maintaining a TUF client library and repository tool.
+
+## Drawbacks
+
+[drawbacks]: #drawbacks
+
+- Adds complexity to the release process.
+- Adds a second index format for crates.io to maintain.
+- Introduces ongoing costs for infrastructure, libraries, and people performing
+  signing operations.
+
+## Prior art
+
+[prior-art]: #prior-art
+
+### Changes from RFC 3724
+
+[changes]: #changes-from-rfc-3724
+
+This series of RFCs supersedes [RFC 3724][rfcs#3724], which also proposed TUF
+but in a single RFC. Feedback from RFC 3724 has been incorporated into this RFC
+series.
+
+RFC 3724 used two TUF repositories, one owned by crates.io and one owned by the
+release team, each with separate quorums. This RFC series uses a single TUF
+repository for the project, with TUF delegations for each team. A single
+repository and root means less overhead to manage.
+
+RFC 3724 stored crates.io index files as TUF targets, with the proposed TUF TAP
+16 as a solution for keeping the file sizes reasonable. This RFC series
+introduces a new content-addressed merkle tree format for the crates.io index
+that uses a signed root hash. TUF is used as the mechanism to distribute the
+trusted public keys.
+
+RFC 3724 used `tuf-on-ci` to manage the TUF repository. This RFC series uses the
+same idea as `tuf-on-ci` of storing the TUF repository in a GitHub repository
+and using CI processes to manage it, but replaces `tuf-on-ci` with a new tool
+(called `tufops` in the prototype).
+
+RFC 3724 used `rust-tuf` as the client library. This series proposes developing
+a new TUF client library (called `tuffet` in the prototype) to be used by
+rustup, cargo and crates.io. The `rust-tuf` library does not follow the TUF
+specification for handling delegated paths, and only supports ed25519 keys.
+
+### Prior attempts
+
+Multiple attempts have been made at this goal over the past several years within
+the Rust Project.
+
+- **[rfcs#2474] (2018)** and **[withoutboats/rfcs#7] (2019)**: key rotation for
+  registries, and a draft of TUF for crates.io.
+- **[rfcs#3403] (2023)**: sigstore for signing crates, addressing who published
+  a crate rather than repository integrity.
+- **[rfcs#3579] (2024)**: an X.509 PKI with a quorum-held root.
+- **[rfcs#3724] (2024)**: a complete TUF design in one RFC.
+- **Project goals** for [2025h1][goal-2025h1] and [2026][goal-2026] (resulted in
+  this RFC series).
+
+Outside Rust, prior art includes [PEP 458] (TUF for PyPI, never fully deployed),
+TUF for RubyGems (not deployed), Haskell's [Hackage], [sigstore root-signing],
+and Go's [checksum database][go-sumdb].
+
+Sigstore uses TUF for distributing trusted root keys, similar to how this RFC
+uses TUF for distributing keys for signing crates.io.
 
 [rfcs#2474]: https://github.com/rust-lang/rfcs/pull/2474
 [withoutboats/rfcs#7]: https://github.com/withoutboats/rfcs/pull/7
 [rfcs#3403]: https://github.com/rust-lang/rfcs/pull/3403
 [rfcs#3579]: https://github.com/rust-lang/rfcs/pull/3579
 [rfcs#3724]: https://github.com/rust-lang/rfcs/pull/3724
-[goal-2025h1]: https://rust-lang.github.io/rust-project-goals/2025h1/verification-and-mirroring.html
+[goal-2025h1]:
+  https://rust-lang.github.io/rust-project-goals/2025h1/verification-and-mirroring.html
 [goal-2026]: https://goals.rust-lang.org/2026/mirroring.html
 [PEP 458]: https://peps.python.org/pep-0458/
+[hackage]: https://github.com/haskell/hackage-security
 [sigstore root-signing]: https://github.com/sigstore/root-signing
 [go-sumdb]: https://go.dev/ref/mod#checksum-database
 
-## Motivation
-[motivation]: #motivation
+## Unresolved questions
 
-- **Integrity without trusting the CDN.** A compromised CDN or
-  HTTPS certificate could serve a modified toolchain or index,
-  and nothing would detect it. Signing moves that trust to keys the project
-  holds, and proves that a toolchain or crate is published by infrastructure
-  owned by the project.
-- **Mirrors.** Signing enables verifiable mirrors. This lowers costs for the Rust
-  Project and can make downloads faster and more reliable.
-- **Recovery.** A single key, like today's GPG key, cannot be rotated without
-  breaking every client that trusts it. TUF makes rotation routine.
+[unresolved-questions]: #unresolved-questions
 
-## Why TUF
-[why-tuf]: #why-tuf
-
-### Goals
-[goals]: #goals
-
-These are the requirements for signed, mirrorable distribution. Any design has
-to meet them. The series claims to users of rustup and Cargo:
-
-1. **Integrity**: files are delivered as published by the project.
-2. **Freshness**: a client sees near the current state or fails.
-3. **Consistency**: a client sees a state that was published as a whole.
-4. **No rollback**: a client never accepts an older state than one it has seen.
-5. **Recovery**: any key can be replaced without a client release, including
-   root keys while fewer than a threshold are lost.
-6. **No single point of trust**: the keys that decide which keys are trusted
-   are split across a quorum, so no one person can change them by mistake,
-   under pressure, or by losing a token. This does not try to protect the
-   project from people it already trusts. Because every key can be rotated,
-   mistakes can be corrected, so key ceremonies can be proportionate. Nothing
-   like the DNSSEC root zone's ceremonies is needed.
-7. **Mirrors do not need to be trusted**: clients detect a mirror that alters or withholds
-   information.
-8. **Performance**: must be good enough to be enabled by default without a significant
-   negative impact for most users. Ideally, performance is improved by fast mirrors.
-
-The series does not detect a crates.io compromise or the release system signing
-something it shouldn't. Transparency logs could help address those (see
-[Future possibilities][future-possibilities]).
-
-### The alternatives
-[alternatives]: #the-alternatives
-
-- **HTTPS only (today)** meets none of the security goals once a mirror is
-  involved.
-- **Detached signatures** (GPG, minisign) give integrity, but freshness,
-  consistency and rollback protection must be built on top, and rotating the
-  key needs a client release.
-- **A purpose-built PKI** ([rfcs#3579]) would have to reinvent rotation,
-  thresholds and expiry. Its reviewers asked for an established framework.
-- **sigstore** attributes artifacts to OIDC identities. For a repository, the
-  signer is always crates.io itself, and freshness, consistency and rollback
-  protection are still missing. sigstore itself distributes its roots with
-  TUF.
-- **Binary transparency**, as in Go's checksum database, signs a growing log
-  with one key, and adds auditability that TUF lacks. But it has no
-  freshness unless clients enforce checkpoint times, and replacing its single
-  online key needs a client release or another way to distribute keys, which
-  could be TUF. The index also changes (yanks), where a log only grows. Witnesses
-  are extra services to run, and are rarely deployed outside Go
-  ([1][c-bt-keys], [2][c-bt-monitoring]).
-
-**TUF** meets goals 1 to 7 as specified, and goal 8 with the changes in
-RFCs 4040 and 4041. Thresholds split key material
-across a quorum, and root rotation lets that quorum change, which no
-alternative provides in a standard form.
-
-| Goal | HTTPS only | Detached signatures | sigstore | Binary transparency | TUF, as in this series |
-| --- | --- | --- | --- | --- | --- |
-| 1. Integrity | No | Yes | Yes | Yes | Yes |
-| 2. Freshness | No | No | No | Only with timed checkpoints | Yes |
-| 3. Consistency | No | No | No | Yes | Yes |
-| 4. No rollback | No | No | No | Yes | Yes |
-| 5. Recovery | n/a | No | Through its own TUF root | No | Yes |
-| 6. No single point of trust | n/a | No | Through its own TUF root | No, witnesses only detect misuse | Yes, through thresholds |
-| 7. Untrusted mirrors | No | Detects changes, not withholding | Detects changes, not withholding | Detects changes; withholding only with timed checkpoints | Yes |
-| 8. Performance | Yes | Yes | Yes | Yes | Yes, through RFCs 4040 and 4041 |
-| Auditability | No | No | Yes | Yes | No, but can be added |
-
-[c-bt-keys]: https://github.com/rust-lang/rfcs/pull/3724#issuecomment-2452429670
-[c-bt-monitoring]: https://github.com/rust-lang/rfcs/pull/3724#issuecomment-2457292874
-
-### How the series uses TUF
-[how-the-series-uses-tuf]: #how-the-series-uses-tuf
-
-- **The crates.io index is not directly in TUF.** crates.io's index is a Merkle tree
-  (RFC 4040), and an online key signs `config.json`, which contains its root
-  (RFC 4041). TUF is used to distribute the trusted public key. See
-  [below][index-not-in-tuf].
-- **Toolchain manifests are ordinary TUF targets** (RFC 4042). Release automation
-  signs the current year with an online key, and the root quorum's offline
-  keys take over each past year.
-- **The TUF repository is static files** on the CDN, published from GitHub.
-
-### Why the crates.io index is not in the TUF repository
-[index-not-in-tuf]: #why-the-cratesio-index-is-not-in-the-tuf-repository
-
-If the index, or even just its root hash, were a target, every publish would
-need new targets, snapshot and timestamp metadata, thousands of times a day.
-Every client, rustup included, would download a new snapshot on almost every
-update, and Cargo would make four requests in sequence before learning the
-index's root.
-
-Instead, `config.json` is a TUF-style envelope with its own version and
-expiry, signed by a key that TUF distributes. The cost is a second signed
-format, and that its key alone can sign an index (RFC 4041).
-
-### Operating costs
-[costs]: #operating-costs
-
-- Additional cloud costs for KMS, storage, bandwidth.
-- YubiKeys for quorum members.
-- Time for at least one signing ceremony a year, which does not need to be in
-  person.
-- Maintaining a TUF client library and repository tool. Existing Rust
-  implementations did not fit (RFC 4039).
-
-## Rationale and alternatives
-[rationale-and-alternatives]: #rationale-and-alternatives
-
-**Why a series of RFCs?** The design touches six teams, and each part has a
-different audience. A single RFC asked every reviewer to agree on all of it at
-once.
-
-**What happens if we do nothing?** Mirrors must be fully trusted, so the project
-cannot use them to reduce costs safely.
+This series of RFCs does not cover adding signatures from crate authors,
+registries other than crates.io or the existing GPG signatures on release
+artifacts. These items can be handled by future RFCs.
 
 ## Future possibilities
+
 [future-possibilities]: #future-possibilities
 
-- **Mirror discovery and tooling**: a later RFC will cover how clients find
-  mirrors, and tools for mirror operators. Until then, mirrors are configured
-  locally. Nothing in RFCs 4039 to 4043 may rule out automatic discovery. Fallback
-  between mirrors is left to implementations.
-- **Signed alternative registries**, each with its own TUF repository (see
-  RFC 4041).
-- **Transparency**: publishing every signed `config.json` in an append-only
-  log co-signed by witnesses, so a misused crates.io key is detectable. TUF
-  could distribute the witnesses' keys.
+- **Mirror auto discovery**: Using a mirror for cargo or rustup requires manual
+  configuration. Mirrors could be auto discovered to enable scenarios like
+  hosting a temporary mirror at a conference, or automatic configuration of a
+  corporate mirror.
+- **Transparency log**: Using a transparency log over the list of merkle roots
+  would allow auditing of every state that crates.io has published.
