@@ -6,12 +6,23 @@
 ## Summary
 [summary]: #summary
 
+The rlib format has effectively become stable, but with none of the advantages of a
+formal stability guarantee, and all the risks of instability. We can fix this by clearly
+defining what existing functionality is (and is not) stable, under a new compiler flag.
+This will reclaim rlibs as an unstable internal library format for experimentation, as
+they were always intended to be.
+
+rlibs are being treated as stable by multiple large Rust users with billions of production
+application end-users.
 Large projects written in multiple languages need to be able to link together
 multiple Rust crates that form complex dependency trees, each compiled with
 separate invocations of the Rust compiler. The current staticlib format exports
 symbols from dependencies of the crate being compiled, which can cause
-multiple-definition errors at link time. This RFC specifies an opt-in stable rlib
-format that external build systems can use to produce a library including only
+multiple-definition errors at link time.
+
+This RFC specifies an opt-in stable library format as a clone of the "unstable" rlib
+format. Just like they currently use rlibs, external build systems can use this new
+stable format to produce a library including only
 symbols from the crate being compiled, and no others, avoiding possible link errors.
 
 ## Motivation
@@ -59,16 +70,23 @@ graph, can produce a final link line that guarantees each crate is included only
 once in the resulting binary. In fact, Rust has a mechanism that is nearly perfect
 for handling this already (and which Cargo uses to solve this exact problem): the
 rlib format, which does not include symbols from dependent crates. However, the
-contents of rlibs are unstable, so external build systems can't technically use them
+contents of rlibs are technically "unstable", so external build systems can't use them
 without depending on implementation details of the compiler.
 
 This RFC proposes an opt-in mechanism that external build systems can use to produce
 rlib files with a stable format. It's intentionally minimal and avoids stabilizing any
 more than is absolutely necessary for external build systems to work properly.
-Additionally, this RFC proposes a simple mechanism for packaging foundational Rust
-libraries such as the standard library into a format that the system linker can link
-against, allowing the creation of usable Rust binaries without rustc driving the linker.
 
+No changes are made to the stable or unstable rlib formats in this RFC, apart from adding
+a version file. The initial version of the stable rlib format can't be changed, because
+we want to provide seamless migration from the unstable to the stable format. The
+unstable format can't be changed until a stable migration is available, because it is
+being relied upon as if it is stable by multiple large Rust users with billions of
+end-users.
+
+Changing the "unstable" format could force a migration when the compiler version is
+upgraded. Some teams would adapt to the changes rather than migrating to the stable
+format, making it harder to migrate them to the unstable format in future.
 
 ## Guide-level explanation
 [guide-level-explanation]: #guide-level-explanation
@@ -93,14 +111,25 @@ some variation of the [common ar archive format][wikipedia-ar].
 
 Inside the rlib file, any number of object files may be present that provide code
 and data for symbols defined by the Rust crate being compiled. Other files may also
-be present, such as `.rmeta` files. This RFC makes no guarantees whatsoever about what
+be present, such as `.rmeta` files. This RFC makes no guarantees whatsoever about
+the existence of non-object files, or what
 these files may or may not contain: in particular, this RFC doesn't stabilize any
 kind of metadata format. External tools such as linkers should ignore any non-object
 files, as their contents are unstable.
 
+#### Changes from the unstable rlib format
+
 There must be a file inside the archive whose name begins with the string `_rlib_v00`.
 The contents are typically empty. The name of this file allows tools to determine the
 version of the rlib.
+
+#### Identical behaviour to the current unstable rlib format
+
+The other contents of a v0 rlib match the current format of "unstable" rlibs. But only
+the items required by external linkers (object files and symbol tables) are stabilised by
+this RFC.
+
+Future changes to the unstable rlib format will also not be reflected in the v0 format.
 
 The object files inside a version 0 rlib must collectively contain *global definitions*
 for all the *non-generic* functions and statics defined by the crate being compiled.
@@ -118,11 +147,16 @@ These requirements are designed to allow non-rustc linkers to link executables c
 the Rust compiler, driven by a variety of build systems, in a way that doesn't result in
 symbol conflicts when diamond dependencies are involved.
 
-### Standard library bundles
+### Standard library bundle guide
+
+*This section describes existing stable functionality.*
+
 In order to successfully produce a binary containing both Rust code and native code, a
-way to link to the Rust standard library is needed. This RFC specifies a simple mechanism
-for doing so: simply compile an empty crate (an empty lib.rs file is fine) as a staticlib
-with a flag `-C emit-std-bundle=yes`. Any desired crate-level metadata and/or compiler
+way to link to the Rust standard library is needed. This RFC notes that there already
+exists a simple mechanism for doing so: simply compile an empty crate (an empty lib.rs
+file is fine) as a staticlib with no additional flags.
+
+Any desired crate-level metadata and/or compiler
 flags can be supplied in the process of compiling this *standard library bundle*, for
 example `#![no_std]` to omit the standard library (and only link the core library), or `-C target-feature` to enable
 specific CPU features. The resulting artifact will be a linkable version of the standard
@@ -132,7 +166,7 @@ An example standard library bundle workflow is as follows:
 
 ```console
 $ echo '' > stdrust.rs
-$ rustc --crate-type=staticlib -C emit-std-bundle=yes stdrust.rs
+$ rustc --crate-type=staticlib stdrust.rs
 $ ls -lh libstdrust.a
 -rw-r--r--  1 username  staff    16M  4 Aug 10:17 libstdrust.a
 ```
@@ -140,9 +174,18 @@ $ ls -lh libstdrust.a
 The resulting libstdrust.a may be installed into the library search path, at which
 point `-lstdrust` may be added to the link line in order to link Rust executables.
 
+#### Standard library bundles using rlibs
+
+Some projects may use rlibs for their standard library bundles. Stabilising a clone of
+the rlib format ensures that these standard library bundles will keep working the same
+way as they currently do, without creating or stabilising any additional flags or
+functionality.
+
 ### Supported Platforms
-This technique is supported on `x86_64-unknown-linux-gnu`. This may function on non-Windows
-Tier 1 platforms. Other platforms are not supported.
+
+All platforms where "unstable" rlibs currently work with external linkers can also
+eventually work with stable rlibs, because we are stabilising a clone of the rlib format.
+See Unresolved Questions below.
 
 ### Complete Workflow
 A complete worked example using this technique to compile and link a C++ application
@@ -177,7 +220,7 @@ could be invoked directly.
 The rust crate needs to be built as `--crate-type=rlib` with `-C rlib-version=v0`.
 
 The standard library bundle needs to be created by building an empty file as
-`--crate-type=staticlib` with `-C emit-std-bundle=yes`.
+`--crate-type=staticlib`.
 
 These need to be passed to the linker in the correct order.
 
@@ -201,7 +244,7 @@ extern "C" { uint64_t print_number(uint64_t num); }
 int main() { return print_number(42) == 42 ? 0 : 1; }
 EOF
 
-echo '' | rustc --crate-type=staticlib -C emit-std-bundle=yes -o libstdrust.a -
+echo '' | rustc --crate-type=staticlib -o libstdrust.a -
 rustc --crate-type=rlib -C rlib-version=v0 --crate-name rustprintnumber rustprintnumber/src/lib.rs -o librustprintnumber.rlib
 c++ -c main.cpp -o main.o
 c++ -o app main.o librustprintnumber.rlib -L. -lstdrust
@@ -209,7 +252,8 @@ c++ -o app main.o librustprintnumber.rlib -L. -lstdrust
 echo $?
 ```
 
-RFC Note: This works today by removing the `-C emit-std-bundle=yes` and `-C rlib-version=v0` flags.
+RFC Note: This works today by removing the `-C rlib-version=v0` flag, which is how rlibs
+are treated as stable by many large production projects.
 
 ## Reference-level explanation
 [reference-level-explanation]: #reference-level-explanation
@@ -230,16 +274,32 @@ completely unspecified by this RFC. In particular, the resulting rlib files may,
 or may not, actually be in v0 format. External tools should not assume that rlibs
 with version unstable conform to any specific format.
 
-*Note (non-normative):* Most likely, unstable will result in a version 0 rlib being
-produced initially. The primary reason why unstable is left unspecified is so as not
-to preclude the possibility of MIR-only rlibs in the future.
+*Note (non-normative):* Most likely, the unstable and version 0 rlib formats will
+initially be identical, except perhaps for the version file.
+The unstable format is left unspecified to restore our ability to experiment with rlibs,
+for example, to reduce target directory size, increase compiler speed, or introduce
+MIR-only rlibs in the future.
 
 * v0 - When the rlib version is v0, the contents of the rlib must match the definition
 supplied in the following section.
 
 Other valid values of VERSION may exist. Their semantics are unspecified by this RFC.
+Future versions may be introduced via compiler experiments, and stabilised using compiler
+MCPs.
 
 ### Version 0 rlib contents
+
+#### Overall Goal
+
+The current behaviour and format of "unstable" rlibs is stabilised as-is, without any
+significant changes. Future breaking changes to rlib archive items used by external
+linkers will only be made in the unstable rlib format.
+
+#### rlib Specification
+
+*This section contains a best-effort description of the current "unstable" rlib
+implementation. If it conflicts with the actual implementation, that implementation takes
+priority.*
 
 A version 0 rlib must be an archive file in the native format of the target. All supported
 targets use some variant of the [common ar archive format][wikipedia-ar].
@@ -248,7 +308,10 @@ contain linkable object files as well as a symbol table.
 
 For targets that do not use a variant of the common ar archive format, as well as
 WebAssembly, this RFC does not define the format of a version 0 rlib. Such platforms
-may or may not support version 0 rlibs at all.
+may or may not support version 0 rlibs initially, or in future.
+
+Future platform stabilisations (or de-stabilisations) can be managed using existing
+project processes, for example, Major Change Proposals (MCPs).
 
 In this section, we make reference to concepts of the [BFD library](https://en.wikipedia.org/wiki/Binary_File_Descriptor_library).
 This provides a convenient way to abstract over the concepts that correspond to one
@@ -282,16 +345,12 @@ exported such that the following three conditions are fulfilled:
     1. For each crate, all dependencies of that crate must be in the set.
     2. The set contains each .rlib file no more than once.
 
-There are two exceptions to this rule:
+There may be additions or exceptions to these rules for technical reasons, which are
+handled in the same way as they currently are for "unstable" rlibs.
 
-(i) Multiple crates that define the same [*language item*](https://rustc-dev-guide.rust-lang.org/lang-items.html) may not be linkable together.
-
-(ii) Multiple crates that define identically-named items marked with `#[no_mangle]`
-     may not be linkable together.
-
-3. For each item with a `#[no_mangle]` annotation, a global symbol must be present
-  in the archive with a name matching that of an identically-named C symbol definition
-  on the target.
+For example, [*language items*](https://rustc-dev-guide.rust-lang.org/lang-items.html),
+`#[no_mangle]`, allocation, panic handling, and other source or command-line options may
+affect linkage.
 
 *Note (non-normative):* Some binary formats mark C symbols in some way (e.g. Mach-O
   represents them with a leading _).
@@ -301,9 +360,6 @@ There are two exceptions to this rule:
 
 *Note (non-normative):* [Rust RFC 2603][rust-mangling-scheme] specifies a mangling
   scheme for symbols.
-
-*Note (non-normative):* Symbols relating to global allocation and panic handling
-  must not be defined in the .rlib unless the crate itself defines those symbols.
 
 The object files containing the symbols that the target crate defines shall be present
 inside the rlib archive. Any other files necessary for the Rust compiler to link to
@@ -318,12 +374,18 @@ for ThinLTO, and LLVM bitcode wrapped in a native object file.
 contains data necessary for downstream Rust invocations to use the crate as a dependency,
 such as the types and contents of inlined functions. The system linker ignores this information.
 
+##### Changes to the current unstable rlib format
+
 Additionally, a file with a name beginning with the string `_rlib_v00` (`00` to allow for `10`)
 must be present inside the rlib archive. The contents of this file are unspecified. It
 allows build systems and other tools to determine that the rlib is in version 0 format.
 
+##### Out of scope rlib contents
+
 Any other files may also be present inside the rlib archive. Whether these files
 exist, and what they contain, is unspecified by this RFC.
+
+##### Build compatibility
 
 All rlib files that are to be linked together must be built in a *compatible manner*.
 The precise definition of *compatible manner* is unspecified by this RFC.
@@ -336,32 +398,29 @@ case, the ABI of the rlibs and the ABI of the standard library bundle would all 
 match for the link to succeed. This RFC is intended to preserve maximum flexibility for
 such changes in the future.
 
-### Standard library bundles
+### Standard library bundle reference
 
 In order to successfully perform the final link of an executable containing Rust code, the
 core library must be present on the link line. Frequently, the std library must be present
 as well. This RFC specifies a mechanism to produce a *standard library bundle* containing
 core or std, appropriately configured to match the given target.
 
-A crate successfully compiled as staticlib that contains no Rust symbols and no
-dependencies other than core or std with the `-C emit-std-bundle=yes` flag is known
+A crate successfully compiled as staticlib, cdylib, or rdylib that contains no Rust source
+symbols and no dependencies other than core, core+alloc, or std is known
 as a *standard library bundle*. The native system linker must be able to successfully
 link an executable containing Rust code if:
 
 * All such crates containing Rust code are supplied precisely once to the system linker.
 * All transitive rlib dependencies of all such crates are supplied precisely once to the
   system linker.
-* Exactly one of the core or std standard library bundles is supplied to the system
+* Exactly one of the core, core+alloc, or std standard library bundles is supplied to the system
   linker. This standard library bundle must have been built in a *compatible manner*
   with all rlibs to be linked.
-  * All used [*language items*](https://rustc-dev-guide.rust-lang.org/lang-items.html) are supplied by exactly one rlib. Ordinarily, the standard library supplies these language items. But in `no_std` builds, some may be supplied by other rlibs.
+  * There may be additions or exceptions to these rules for technical reasons, which are
+    handled in the same way as they currently are for "unstable" rlibs. See the examples
+    above and below for details.
 
-*Note (non-normative):* At the time of writing, the `-C emit-std-bundle=yes` flag can
-  simply be a no-op, as the Rust compiler can successfully create such staticlibs
-  already by compiling an empty crate. The purpose of the flag is to ensure that this
-  behavior is preserved in the future in an opt-in fashion.
-
-The exact symbols that are exposed in a standard library bundle is unspecified by this
+The exact symbols that are exposed in a standard library bundle are unspecified by this
 RFC. In general, they are expected to change with every Rust release and may change
 depending on the manner in which the standard library bundle was compiled.
 
@@ -370,23 +429,28 @@ avoid specifying details like the behavior of allocator shims, raw-dylib, bundle
 static libraries, `#[global_allocator]`, the allocation error handler,
 `-C panic=abort` and `-C panic=unwind`, and so forth.
 
-### Supported Platforms
-This RFC is written in a non-platform specific way, and this workflow could be
-extended to work on most of the platforms Rust builds and runs on. This RFC is
-only targeting `x86_64-unknown-linux-gnu` for the purpose of reducing the
-support surface area. Likely supporting all Tier 1 platforms wouldn't be too
-tricky. See Unresolved Questions at the bottom.
+### Supported Platform Reference
+
+This RFC is written in a non-platform specific way, and clones an existing working
+format. So platforms could be gradually stabilised, for example, as tests for them are
+added to CI.
+
+Likely supporting all Tier 1 platforms wouldn't be too tricky. See Unresolved Questions
+at the bottom.
 
 Note: during earlier discussions some concerns around AIX were raised.
 `powerpc64-ibm-aix` is a Tier 3 platform and was not considered during RFC writing.
 
 ### Bundled Static Libraries
+
 rustc now supports the concept of [bundled static libraries](https://github.com/rust-lang/rust/pull/100101),
 which are native libraries placed *inside* a .rlib file. The v0 rlib format doesn't
-support such libraries; generally, native build systems would prefer to keep
+stabilise such libraries; generally, native build systems would prefer to keep
 libraries separate, for better interoperability with native code. This can be revisited
 with future rlib versions if need be.
 
+Currently, these libraries would be categorised as "other files" in a v0 rlib. There are
+no stability guarantees for any "other files".
 
 ### Interaction with Externally Implementable Items (EII)
 The largest change since the original pre-RFC is the work done towards [Externally
@@ -414,10 +478,22 @@ required by the application being built.
 [drawbacks]: #drawbacks
 
 ### Maintenance
-This scheme doesn't preclude Rust changing the rlib format (for example, introducing
-MIR-only rlibs), but if Rust does so, under this RFC the compiler will need to retain
-support for the version 0 rlib support described here behind a compiler switch.
+
+Stabilising a versioned rlib format allows Rust to change the unstable rlib format
+(for example, by introducing MIR-only rlibs). A stable rlib format allows the project to
+migrate large production users off the current "unstable" rlib format. This would restore
+its status as an experimental format, and allow us to experiment without breaking many
+large Rust users.
+
+If Rust changes the rlib format, under this RFC the compiler will need to retain
+support for version 0 rlibs behind a compiler switch.
 This may add some amount of maintenance burden.
+
+However, that burden is far outweighed by:
+
+- the assurance that the newly stabilised "rlib" format will remain stable, and
+- the ability to experiment with speed or disk space optimisations, and other beneficial
+  changes
 
 ### Externally Implementable Items
 This is a new supported build workflow that interacts with the EII work. Because the
@@ -443,15 +519,37 @@ that build system.
 ### Why stabilize a versioned subset of the current rlib format rather than something new
 The `rlib` is already produced by `rustc`, is already the artifact with exactly
 the required properties, and Cargo already relies on it to solve this problem
-internally. Stabilizing a versioned subset is intended as the least-invasive change
+internally. Many production users of external build systems, with billions of end-users,
+also rely on this format.
+
+Stabilizing a versioned subset is intended as the least-invasive change
 that unblocks external build systems while preserving room to evolve the internal
 format.
+
+### Alternative: Make changes to the `rlib` format before stabilisation
+
+Any change to rlib archive file type, object files, symbol tables, or file extensions
+risks breaking many large Rust users which already depend on it in production. These
+changes are not urgent, and can be delayed to a future `v1` rlib format (if they are
+needed in the stable rlib format at all).
+
+Changes to `.rmeta` and other files inside the rlib format can continue before, during,
+and after stabilisation, as those files are specifically excluded from stabilisation.
+
+### Bikeshed: `.rlib`, `.stable-rlib`, or something else
+
+For compatibility with existing build systems, and avoiding unnecessary breaking changes,
+it is best to keep the existing `.rlib` extension, and track stability and versioning
+inside the archive file.
 
 ### Alternative: Leave this behavior unsupported
 Bazel/Buck2 already rely on this unsupported behavior. Any change to the internal
 format silently breaks these external systems, although they have accepted that
 risk. Providing a supported workflow here should ease incremental Rust adoption
 in large C++ code bases.
+
+In practice, any breaking changes to the rlib format would likely be reversed or delayed,
+in response to concerns from large and medium sized Rust users.
 
 ### Alternative: Require external build systems invoke `rustc` for the final link
 This would permit `rlib` to continue to be unspecified. But this requires every
@@ -480,6 +578,10 @@ upstream crates that depend on a single Rust downstream crate, this would result
 in duplicate symbol errors as both the rlib and the staticlib-nobundle would be
 linked into the final binary.
 
+It also increases build times, because Rust builds would have to be run twice, once for
+the staticlib-nobundle format, and once for the rlib format, even though rlibs are
+interchangeable in practice.
+
 ### Alternative: `--emit=obj` instead of using staticlibs or rlibs
 With this approach, there is no obvious place for the Rust compiler to emit metadata
 (.rmeta files). Without metadata, the crate would no longer be linkable from Rust,
@@ -507,10 +609,17 @@ to the .rlib format consumable by outside tools. In these cases, the ability
 to release a v1 version and beyond would be useful.
 
 ### Alternative: Stabilize the `rlib` contents with no version flag
-This would prevent Rust from adopting MIR-only rlibs in the future, which are a
-commonly-discussed feature. The goal of this RFC isn't to hinder experimentation
-with alternative rlib formats.
+This would prevent Rust from adopting MIR-only rlibs in the future, or other breaking
+changes which would improve build times or disk space usage.
 
+The goal of this RFC is to enable experimentation with alternative rlib formats again,
+not make it even harder.
+
+### Alternative: Introduce a `-C emit-std-bundle=yes` flag
+
+Building a standard library bundle staticlib from an empty .rs file works today. Being
+explicit about the purpose of building that staticlib is useful, but is a separate
+decision that does not need to be made before stabilising an rlib format.
 
 ## Prior art
 [prior-art]: #prior-art
@@ -549,12 +658,8 @@ The differences are:
 ## Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
-### Resolve before merge:
+### Resolve before merge
 
-- **Should we introduce `-C emit-std-bundle=yes` at all** when building a
-  staticlib from an empty .rs file works today. We could skip adding a new
-  flag, though being explicit about the purpose of building that staticlib
-  feels useful from a future extension perspective.
 - **How much of "compatible manner" needs documenting?**
   How much beyond "same compiler version" should we document being required to
   match (We could state relevant `-C` flags, target features, panic strategy).
@@ -569,14 +674,14 @@ The differences are:
   systems which do not link using rustc lose these benefits. Is there an extra
   link constraint we can add which makes it clear these build systems need to
   consider how to resolve EIIs in future?
+
+### Resolve during implementation / before stabilization
+
 - **Supported Platforms.** All non-Windows Tier 1 platforms are likely straight
   forward to support. But should the initial support just be
-  `x86_64-unknown-linux-gnu` anyway? Is there interest for supporting Mac or Windows?
-  Dropping other platforms is primarily for forward momentum & author
-  knowledge/requirements.
-
-### Resolve during implementation / before stabilization:
-
+  `x86_64-unknown-linux-gnu`? Is there interest for supporting Mac or Windows?
+  Platforms that are easily stabilised can be discovered, implemented, and tested during
+  implementation, with other platforms deferred to future MCPs.
 - **The CI-tested configuration.** Which compiler flags, panic strategies,
   and platforms are in-scope for covering under tests.
 - **Testing scope.** What should the tests check for. I.e. link test
@@ -605,7 +710,8 @@ note: native-static-libs: -lSystem -lc -lm
 ### Support more targets
 More target platforms could be supported for this workflow, if needed.
 
-### MIR-only `rlib`s
+### MIR-only `rlib`s, build speed & directory size
+
 Leaving the default `unstable` `rlib` version unspecified gives freedom for future
 `rlib` changes.
 
