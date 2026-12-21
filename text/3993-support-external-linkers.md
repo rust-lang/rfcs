@@ -25,6 +25,19 @@ format. Just like they currently use rlibs, external build systems can use this 
 stable format to produce a library including only
 symbols from the crate being compiled, and no others, avoiding possible link errors.
 
+This table summarises Rust's current output formats, using the new library format names
+from [rust-lang/rust#153863](https://github.com/rust-lang/rust/issues/153863):
+
+|                   |                | Static     | Dynamic   |
+| ----------------- | -------------- | ---------- | --------- |
+| **Includes Deps** | **Rust Meta**  |            | rdylib    |
+|                   | **C-Style**    | cstaticlib | cdylib    |
+| **No Deps**       | **Rust Meta**  | _rlib_ & <ins>rlib</ins> | |
+|                   | **C-Style**    | _.o files_ |           |
+
+Stable formats are in plain text, _italic_ formats are unstable and internal.
+The underlined <ins>rlib</ins> format is the new stable format proposed in this RFC.
+
 ## Motivation
 [motivation]: #motivation
 
