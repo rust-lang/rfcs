@@ -1,6 +1,6 @@
 - Feature Name: `partial_impl_blocks`
 - Start Date: 2026-12-26
-- RFC PR: [rust-lang/rfcs#0000](https://github.com/rust-lang/rfcs/pull/0000)
+- RFC PR: [rust-lang/rfcs#4045](https://github.com/rust-lang/rfcs/pull/4045)
 - Rust Issue: [rust-lang/rust#0000](https://github.com/rust-lang/rust/issues/0000)
 
 ## Summary
