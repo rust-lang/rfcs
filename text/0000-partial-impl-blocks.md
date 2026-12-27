@@ -61,7 +61,8 @@ With partial impl blocks, a derive could supply the repetitive methods, and the 
 
 ```rust
 // Expands to a `partial impl InstructionMethods for Rnw` with
-// `supports_preparation`, `get_params`, `get_string_repr` and `get_opcode`.
+// `supports_preparation`, `get_params`, `get_string_repr` and, only with the
+// `bytecode` feature, `get_opcode`.
 #[derive(Instruction)]
 #[instruction(name = "rnw", opcode = 0x1f)]
 pub struct Rnw { /* … */ }
@@ -98,7 +99,7 @@ Partial impl blocks are useful mainly because of how they combine with features 
 - **Modules.** Related methods can be next to the helpers and imports that only they use.
 - **Trait objects.** The trait stays whole, so a single `dyn Trait` gives access to every method, however the implementation is organized.
 
-Partial impl blocks aim to address these maintenance costs by enabling natural decomposition of a trait’s implementation into multiple focused blocks that are conceptually composed before semantic analysis.
+Partial impl blocks aim to address the maintenance costs described above by enabling natural decomposition of a trait’s implementation into multiple focused blocks that are conceptually composed before semantic analysis.
 
 ## Guide-level explanation
 [guide-level-explanation]: #guide-level-explanation
@@ -252,7 +253,7 @@ partial impl<T, U> Trait for (T, U) { /* … */ }
 partial impl<U, T> Trait for (T, U) { /* … */ }
 ```
 
-Const arguments in the header must be literals or const parameters. Expressions such as `Type<{ N + 1 }>` are not accepted in a `partial impl` header, because each block would create its own constant and the compiler could not directly tell that they are equal. This could be relaxed later.
+Const arguments in the header must be literals or const parameters. Expressions such as `Type<{ SIZE + 1 }>`, where `SIZE` is a constant, are not accepted in a `partial impl` header, because each block would create its own constant and the compiler could not directly tell that they are equal. This could be relaxed later.
 
 ### Associated types and constants
 
@@ -358,7 +359,7 @@ By limiting the effect to **when and where impl blocks are merged**, the proposa
 
 ### 1. Organizational Abuse
 
-**Concern:** Policyless spreading of partial impl blocks could lead to harder-to-read code.
+**Concern:** Unrestricted spreading of partial impl blocks could lead to harder-to-read code.
 
 **Mitigation:**
 
@@ -380,7 +381,7 @@ Inherent impls can already be placed in any module of the crate, so this risk is
 
 **Concern:** Changes to impl resolution could put pressure on the coherence model.
 
-**Mitigation:** The proposal does **not change coherence rules**; it only defers coherence checking until after partial impl aggregation. Rules such as orphan checks and overlapping impl restrictions remain unchanged.
+**Mitigation:** The proposal does **not change coherence rules**; it only defers coherence checking until after partial impl aggregation. Rules such as orphan checks and overlapping impl restrictions remain unchanged. The compiler work is still significant, because rustc assumes today that one implementation is one block; the implementation strategy above describes the main risk.
 
 ## Rationale and alternatives
 [rationale-and-alternatives]: #rationale-and-alternatives
