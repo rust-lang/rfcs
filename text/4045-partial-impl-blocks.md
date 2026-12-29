@@ -460,7 +460,15 @@ Diagnostics for missing items are also harder to provide in an editor. In the [d
 
 - Supertrait `auto impl` ([rust-lang/rfcs#3851](https://github.com/rust-lang/rfcs/pull/3851), open, and an accepted [2026 project goal](https://goals.rust-lang.org/2026/supertrait-auto-impl.html)). It would make it easier to move items of a trait to a new supertrait without breaking implementers. It addresses how a trait is defined, while partial impl blocks address how one implementation is written.
 
-- Naming the impl header once and having each block refer to that name, as suggested on Internals:
+- Naming the impl header once and having the other blocks refer to that name. This was [suggested on Internals](https://internals.rust-lang.org/t/pre-rfc-partial-impl-blocks/23840/11) as a replacement for equivalent headers, with the first block both naming the impl and defining some of its items (the syntax is only illustrative):
+
+  ```rust
+  impl<T: Ord> MyImpl = Trait for Type<T> { /* … */ }
+
+  impl MyImpl as { /* … */ }
+  ```
+
+  A variant discussed in the pull request keeps the `partial` keyword and declares the name separately:
 
   ```rust
   impl<T: Ord> Trait for Type<T> as MyImpl;
@@ -469,7 +477,20 @@ Diagnostics for missing items are also harder to provide in an editor. In the [d
   partial impl MyImpl { /* … */ }
   ```
 
-  There would be no headers to compare or repeat, and some cases rejected by this RFC could become possible. However, it needs new syntax and a central declaration, and a derive would have to know the name. The derive could document a fixed name, which might collide with another one, or receive the name as an argument.
+  In both forms there are no headers to compare or repeat, and some cases rejected by this RFC could become possible. The name could also have a visibility, such as `pub(crate)`, which would limit where blocks can be written. However, both need new syntax and a central declaration, and when a derive is involved, the derive and the handwritten code must agree on the name. The derive could document a fixed name, which might collide with another one, or receive the name as an argument.
+
+- Listing every item in every block, with an attribute on the signatures whose bodies are in another block. This was [suggested on Internals](https://internals.rust-lang.org/t/pre-rfc-partial-impl-blocks/23840/29) so that each block shows the whole trait, and so that a change to the trait forces the author to revisit every block:
+
+  ```rust
+  impl ExampleMethods for Example {
+      fn method_a(&self) { /* … */ }
+
+      #[this_fn_is_in_another_impl]
+      fn method_b(&self);
+  }
+  ```
+
+  It repeats the signatures of the trait in every block, which is costly for the large traits that motivate this RFC, and a derive would have to emit them too. The trait definition already lists every item, and the compiler still reports the ones that are missing.
 
 If delegation and supertrait `auto impl` were both available, they would cover part of this motivation, especially for authors who control the trait. Partial impl blocks would still help when the trait belongs to another crate, when no central impl is wanted, and when a derive provides part of an impl. The three are complementary: `auto impl` changes how a trait is defined, delegation removes forwarding code, and partial impl blocks change where an impl is written.
 
@@ -477,7 +498,7 @@ None of these fully address the ergonomic problem of realistic large impl bodies
 
 ### Why the `partial` keyword?
 
-Without a marker, a reader could not tell whether an impl is complete, and two accidental implementations could be merged silently instead of being rejected. An attribute such as `#[partial]` would also work, but the marker changes the meaning of the block, and a contextual keyword states that more directly. One objection raised on Internals is that inherent impls can be split without a keyword, so requiring one here may confuse learners.
+Without a marker, a reader could not tell whether an impl is complete, and two accidental implementations could be merged silently instead of being rejected. An attribute such as `#[partial]` would also work, but the marker changes the meaning of the block, and a contextual keyword states that more directly. One [objection raised on Internals](https://internals.rust-lang.org/t/pre-rfc-partial-impl-blocks/23840/26) is that inherent impls can be split without a keyword, so requiring one here may confuse learners. The suggestion there was to allow any trait impl to be split, and to leave it to comments and IDEs to show that a block is incomplete.
 
 ### Why only trait impls?
 
@@ -489,7 +510,18 @@ Restricting blocks to the module of the type would limit scattering, but Rust do
 
 Requiring a single module would be simpler for tools and would keep the blocks together, but it would prevent splitting an impl across modules, which is one of the main reasons for this feature. An intermediate option is to allow blocks only in one module and its child modules, which still supports the platform modules example.
 
-Another option, suggested on Internals, is to state the scope in the syntax, similar to `pub(...)`: `partial impl` for the current module, `partial(super) impl`, `partial(crate) impl` or `partial(a::b::c) impl`. Spreading blocks would then be an explicit choice, visible to readers and tools. It is not proposed here, to keep the feature simple.
+Another option, [suggested on Internals](https://internals.rust-lang.org/t/pre-rfc-partial-impl-blocks/23840/35), is to state the scope in the syntax, similar to `pub(...)`:
+
+```rust
+partial impl T            // in the current scope
+partial(super) impl T     // in the outer scope
+partial(crate) impl T     // in the crate
+partial(a::b::c) impl T   // in the given path
+```
+
+Spreading blocks would then be an explicit choice, visible to readers and tools, and blocks would stay in one module by default. The cost is more syntax, and rules for blocks of the same impl that state different scopes. This RFC keeps a single form, `partial impl`, with the meaning of `partial(crate) impl` above. The forms that narrow the scope could still be added later, but `partial impl` itself could not be narrowed after stabilization without breaking code.
+
+Limiting blocks to one file was also considered in the pre-RFC, and dropped because Rust has no file-scoped concept today.
 
 ### Could this be a library or macro?
 
@@ -536,5 +568,6 @@ Code that needs this keeps using forwarding methods or macros. Nothing becomes i
 [future-possibilities]: #future-possibilities
 
 - Derives that generate only part of a trait implementation could become common practice.
-- An attribute such as `#[overwritable]`, suggested on Internals, could let a macro generate an item that a handwritten block may replace. It is excluded here because this proposal never chooses between two definitions.
+- An attribute such as `#[overwritable]`, [suggested on Internals](https://internals.rust-lang.org/t/pre-rfc-partial-impl-blocks/23840/11), could let a macro generate an item that a handwritten block may replace. It is excluded here because this proposal never chooses between two definitions.
+- Derives could be allowed on impl blocks, as suggested in the same post, so that a macro applied to one block can generate another. Attribute macros can do this today, but unlike derives they can alter the item they are applied to.
 - If they are not adopted in this RFC, named impl headers could be added later, to avoid repeating long generic headers.
