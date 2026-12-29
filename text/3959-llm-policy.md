@@ -19,10 +19,13 @@ In general, as long as contributors are demonstrating an earnest effort to *redu
 
 ## Motivation
 [motivation]: #motivation
+[current policy]: #motivation
 
 The rapid development of generative AI models and LLM-based tools has lead to massive changes in the open source space. Rust, in particular, is no exception to this, and there has been a large uptick in the number of LLM-assisted contributions to the `rust-lang/rust` repository in particular.
 
-The presence of *slop* or *vibe-coded* contributions, i.e. ones created using LLMs with minimal user input, has lead to massive maintainer burnout and frustration across the entire open source ecosystem. Currently the `rust-lang/rust` repository has a stopgap anti-spam measure which swiftly rejects these contributions and bans repeat offenders. The entire Rust team (T-all) has unanimously condemned these types of contributions, and this is from both avid LLM users and those who condemn LLMs entirely. Due to its popularity and effectiveness, this RFC proposes simply applying this stopgap measure to the entire `rust-lang` org.
+The presence of *slop* or *vibe-coded* contributions, i.e. ones created using LLMs with minimal user input, has lead to massive maintainer burnout and frustration across the entire open source ecosystem. The [current LLM policy for `rust-lang/rust`] swiftly rejects these contributions and bans repeat offenders. The entire Rust team (T-all) has unanimously condemned these types of contributions, and this is from both avid LLM users and those who condemn LLMs entirely. Due to its popularity and effectiveness, this RFC does not make an effort to motivate this particular aspect of policy, and is compatible with it.
+
+[current LLM policy for `rust-lang/rust`]: https://forge.rust-lang.org/policies/llm-usage.html
 
 The main issue is forming a policy with regard to all other forms of LLM usage. While many people, including team members, have expressed that these tools are valuable in a multitude of ways, they undeniably are contributing direct harm to the world at large. However, simply banning all use of the tools will not immediately mitigate this harm, and there is also a very clear accessibility niche which has been fulfilled by these tools. Even if these niches would be better filled by other tools, if LLMs are currently the best available option, we shouldn't ignore that.
 
@@ -50,7 +53,7 @@ And crucially, these limits on LLM usage are *specifically* targeted toward case
 
 ### Harms
 
-Note: these were originally elaborated in prose, but have been since reduced to a concise series of bullet points with citations. The original prose, with the Rust-specific arguments removed, has been preserved [in a blog post](https://txt.ltdk.xyz/sloppery-slope/).
+Note: these were originally elaborated in prose, but have been since reduced to a concise series of bullet points with citations. The original prose, with the Rust-specific arguments removed, has been preserved [in a blog post](https://txt.ltdk.xyz/sloppery-slope/). Additionally, these harms were collected in early 2026, and unfortunately have gotten more severe since.
 
 * Both Claude Code<sup id="claude-xai-back">[&#91;1&#93;](#claude-xai)</sup> and Gemini<sup id="gemini-xai-back">[&#91;2&#93;](#gemini-xai)</sup> directly fund xAI's Colossus data center, which is objectively making life miserable for a majority-black community in Memphis, Tennessee.<sup id="xai-back">[&#91;3&#93;](#xai)</sup>
 * The industry is building data centers so quickly they can't even plug them in,<sup id="plugs-back">[&#91;4&#93;](#plugs)</sup> and are enthusiastic to pollute the air and water<sup id="clean-back">[&#91;5&#93;](#clean)</sup> or start wars over oil<sup id="drill-back">[&#91;6&#93;](#drill)</sup> to rectify that.
@@ -299,6 +302,8 @@ This leads into the second main part of the policy, which is *disclosure*. *Any 
 
 If LLM usage falls in the gray area of "research," then disclosure is only requested if a maintainer is confused or asks what your process was. In general, this is the preferred, non-accusatory way of requesting more details about a contribution: "what was your thought process when writing this?" instead of "did you use an LLM for this?"
 
+Note that LLM disclosure by itself is not accusatory, and reviewers should feel empowered to ask contributors to clarify any disclosure provided, or provide disclosure if none is given.
+
 ### Non-trivial Usage is Not Allowed
 
 To reduce the harm from LLM usage, any *non-trivial* usage is explicitly disallowed within the project. This is for a multitude of reasons, but the main one is that this ensures that the end result is code completely unaffected by LLM usage. Ultimately, if using an LLM genuinely improves the accessibility or ease of performing a task while not affecting the final code, then people are fine with continuing to use it. But if the main purpose of using an LLM was to shortcut the creative process, the project explicitly forbids this.
@@ -311,9 +316,9 @@ Ultimately, the punishment for non-trivial usage with adequate disclosure is mer
 
 It would be ideal to adopt an "innocent until proven guilty" policy for nontrivial usage, but unfortunately, these tools are so prevalent and so widely misused that we need to rely on open dialogue to figure things out. There should be no ill feelings toward contributors who make honest mistakes.
 
-Because `Co-Authored-By` trailers for LLMs tend to act as effectively advertisements and often coincide with non-trivial usage, they should not exist on any merged commits to any repo. Similar trailers like `Assisted-By` are discouraged, but technically allowed, as explained in later sections.
+Note 1: This restriction is relaxed in some cases, like comments underneath issues and PRs. See the later sections for details.
 
-Note: this restriction is relaxed in some cases, like comments underneath issues and PRs. See the later sections for details.
+Note 2: Because `Co-Authored-By` trailers for LLMs tend to act as effectively advertisements and often coincide with non-trivial usage, they should not exist on any merged commits to any repo. Similar trailers like `Assisted-By` are discouraged, but technically allowed, as explained in later sections.
 
 ### Slop is Strictly Moderated
 
@@ -325,7 +330,11 @@ Note that this particular policy is given in the context of LLMs, but also appli
 
 You're responsible for the tools you use. Make sure they're the tool, and not you.
 
-Note: although they're not treated at the same level as *slop*, comments which uncritically cite LLM-based tools without any further input are not appreciated and may be hidden as spam. It is not enough to say "I asked [tool] and it said…" and you should only comment if you have something additional to add, as anyone else in the discussion could have done the same.
+Note 1: For ease of moderation, users who have passed a threshold of activity (e.g. submitting hundreds of PRs in a single day) will be *assumed* contributing slop, regardless of intent or actual quality of a specific contribution. Generally, any moderation decisions made for this reason can be appealed by a quick discussion and a promise to not do it again, but quick action here helps reduce spam.
+
+Note 2: Although they're not treated at the same level as *slop*, comments which uncritically cite LLM-based tools without any further input are not appreciated and may be hidden as spam. It is not enough to say "I asked [tool] and it said…" and you should only comment if you have something additional to add, as anyone else in the discussion could have done the same.
+
+Note 3: There are several "LLM tells" that people will rely upon to quickly determine if a contribution is slop, and these will inevitably have false positives. The goal of a disclosure policy is to widen the gap between honest and dishonest contributors, such that reviewers can easily tell the difference and don't have to rely on these "tells."
 
 ### Honesty
 
@@ -333,7 +342,7 @@ The most important aspect of this policy is honesty. Ultimately, the goal of the
 
 In general, the moderation team is incredibly lenient when it comes to handing out warnings; in general, we want to assume the best of people, and it's always likely someone just made a simple mistake. If you exploit this goodwill and are actively dishonest, then you risk being banned from part of or the entirety of the project.
 
-There are multiple reasons to know why someone used an LLM. Regardless of how you feel about them, people across the board said that knowing whether an LLM is involved helps them review changes, since LLM-involved contributions fundamentally feel different from human contributions. For this reason, honesty is of the utmost importance when it comes to LLM-involved contributions, and we ask for you to disclose contributions honestly as we've discussed.
+The goal of disclosure is to make policy enforcement *easy*: instead of second-guessing things, people can just ask for clarification without any hard feelings. If you intentionally make this process difficult, everyone has a bad time.
 
 Note: LLMs may add headers such as `Co-Authored-By` or `Assisted-By` to commits, and the presence of these headers *does not count* as disclosure for the sake of the policy. We can generally tell the difference between honest mistakes and intentional dishonesty, but the presence of these headers is only considered as proof of LLM usage, not proof of disclosure, and repeated failure to disclose properly will be treated accordingly. Due to their ability to act as advertisements, these headers are generally discouraged, although only the `Co-Authored-By` header is strictly forbidden due to it showing up automatically on contributor lists.
 
