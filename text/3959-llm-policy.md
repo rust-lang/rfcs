@@ -10,14 +10,12 @@ This policy details the requirements for using generative Artificial Intelligenc
 
 1. *Trivial* LLM usage is always allowed, and thus irrelevant to this policy.<br>We allow changes made by LLMs are indistinguishable from those made by humans, where the LLM didn't have any creative input.
 2. *Slop*, also known as *vibe-coding*, is spam and moderated accordingly.<br>We disallow changes made by LLMs with minimal human intervention.
-3. *Potentially non-trivial* LLM usage must be *disclosed*, ideally with as much detail as possible.<br>(RFC-only note: This may necessitate additional tooling to notify new contributors about the policy and explain how disclosure works.)
+3. *Potentially non-trivial* LLM usage must be *disclosed*, ideally with as much detail as possible.
 4. Non-trivial usage, if correctly disclosed, is merely rejected or closed without any additional action.<br>There are no formal punishments for non-trivial usage *with disclosure*.
 5. Non-trivial usage *without* proper disclosure can become a Code of Conduct violation.<br>There *are* formal punishments for frequent non-trivial usage *without disclosure*; this is seen as intentionally refusing to honor the boundaries we've set.
 6. If a contributor does not fully understand the code they submit, their contribution may be rejected for that reason alone.<br>This is similar to, but not always *slop*. For example, they may understand a large portion, but not all of it, which shows that they still put in a lot of effort.
 
 In general, as long as contributors are demonstrating an earnest effort to *reduce* LLM usage, even if said reduction is not total, then they should be commended for that instead of punished, even if the project itself draws the line at *non-trivial* usage for *accepted* contributions.
-
-RFC-only note: In terms of additional tooling for *disclosure*, this RFC encourages the creation of a bot that automatically replies to contributions from new users informing them of the LLM policy and what constitutes sufficient disclosure. As mentioned, in general, going into as much detail as possible (e.g. prompts used, etc.) is preferred, but not always required. The RFC leaves the exact details of such implementation unspecified and up for revision later.
 
 ## Motivation
 [motivation]: #motivation
@@ -269,7 +267,7 @@ Note: the below comprises the full "LLM policy" as it would be adopted, minus a 
 
 ### Summary
 
-(this is the same as the RFC summary, with the RFC-only notes removed)
+(This is the same as the RFC summary.)
 
 ### Trivial Usage is Always Allowed
 
