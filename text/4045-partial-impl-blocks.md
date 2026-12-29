@@ -89,6 +89,35 @@ Trait upcasting, stable since Rust 1.86, does not solve this case. It converts a
 
 They also allow related methods to be grouped. A normal impl requires all of its methods to be in the same block, while partial impl blocks let each group of related methods have its own.
 
+### Example: platform modules
+
+Platform-specific code is often already organized in one module per platform. With partial impl blocks, the shared methods can be written once, and each platform module can hold its own part of the impl:
+
+```rust
+// window/mod.rs
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "linux")]
+mod linux;
+
+partial impl Window for AppWindow {
+    fn title(&self) -> &str { &self.title }
+    fn size(&self) -> (u32, u32) { self.size }
+}
+
+// window/linux.rs
+partial impl Window for AppWindow {
+    fn open(&mut self) { /* … */ }
+    fn close(&mut self) { /* … */ }
+}
+```
+
+Each platform module keeps its own imports and private helpers, and one `#[cfg(...)]` on the `mod` item covers everything in it. Today, this needs either forwarding methods or the shared methods repeated in each platform's impl.
+
+### Example: traits from other crates
+
+The author of an impl often does not control the trait. For example, serde's [`Serializer`](https://github.com/serde-rs/serde/blob/v1.0.228/serde_core/src/ser/mod.rs#L355) has 28 required methods and 9 associated types in its default configuration. Someone writing a new format cannot split that trait, but may still want to keep the code for numbers, strings and collections in separate modules.
+
 ### Combining with other language features
 
 Partial impl blocks are useful mainly because of how they combine with features that Rust already has:
@@ -195,9 +224,18 @@ error[E0119]: conflicting implementations of trait `ExampleMethods` for type `Ex
    = help: to split one implementation into several blocks, mark every block as `partial impl`
 ```
 
+If two partial blocks have different bounds, the error can show the header that was expected. This matters most when the other block comes from a derive, because its header is not visible in the source:
+
+```text
+error[E0119]: conflicting implementations of trait `Trait` for type `Type<_>`
+   |
+   = note: these `partial impl` blocks have different bounds, so they are not parts of the same implementation
+   = help: to match the other block, write: `partial impl<T: Ord> Trait for Type<T>`
+```
+
 ### Tooling and UX
 
-Tooling such as rust-analyzer and `rustdoc` can visualize these aggregated impls as a _single logical block_, allowing users to navigate as if it were written monolithically.
+Tooling such as rust-analyzer and `rustdoc` could present these aggregated impls as a _single logical block_, allowing users to navigate as if it were written monolithically. This is extra work for those tools, as described in the [drawbacks](#2-tooling-support-requirements).
 
 ## Reference-level explanation
 [reference-level-explanation]: #reference-level-explanation
@@ -210,7 +248,7 @@ Partial impl blocks:
 
 - Must have the same trait and type, and equivalent generic parameters and where-clauses, as defined below.
 
-- Must exist within the same crate, in any module.
+- Must exist within the same crate, in any module, and must not be [non-local](#non-local-blocks).
 
 - Are collected after macro expansion and name resolution but before coherence and type checking.
 
@@ -237,14 +275,14 @@ Different where-clauses indicate different implementation domains and cannot be 
 
 #### When headers are equivalent
 
-Headers are compared after paths and type aliases are resolved. The names of generic parameters and the order of bounds do not matter, so these two blocks aggregate:
+Headers do not need to be textually identical. They are compared after paths and type aliases are resolved, and their bounds are compared as a set. The names of generic parameters, the order of bounds, and whether a bound is written inline or in a `where` clause do not matter, so these two blocks aggregate:
 
 ```rust
 partial impl<T: Clone + Debug> Trait for Type<T> { /* … */ }
 partial impl<U> Trait for Type<U> where U: Debug + Clone { /* … */ }
 ```
 
-The compiler does not try to prove that two different sets of bounds mean the same thing. Blocks whose headers overlap but are not equivalent are conflicting implementations, as today. Blocks for different types or different trait arguments, such as `From<u8>` and `From<u16>`, belong to different logical impls.
+The comparison does not use the trait solver, so the compiler does not try to prove that two different sets of bounds mean the same thing. For example, `T: Ord` and `T: Ord + Eq` are not equivalent, even though `Ord` implies `Eq`. Blocks whose headers overlap but are not equivalent are conflicting implementations, as today. Blocks for different types or different trait arguments, such as `From<u8>` and `From<u16>`, belong to different logical impls.
 
 Generic parameters must be declared in the same order, so that they correspond by position. These two blocks are not equivalent:
 
@@ -254,6 +292,8 @@ partial impl<U, T> Trait for (T, U) { /* … */ }
 ```
 
 Const arguments in the header must be literals or const parameters. Expressions such as `Type<{ SIZE + 1 }>`, where `SIZE` is a constant, are not accepted in a `partial impl` header, because each block would create its own constant and the compiler could not directly tell that they are equal. This could be relaxed later.
+
+This has a cost when a derive adds bounds of its own: the handwritten block must repeat them. The documentation of the derive should state the bounds that it adds, and the compiler error should show the expected header.
 
 ### Associated types and constants
 
@@ -286,6 +326,20 @@ If the trait is unsafe, every block must be written `unsafe partial impl`, so th
 ### Scoping and privacy
 
 Each block resolves names in the module where it is written, with that module's imports and privacy. Aggregation does not give a block access to private items that its own module could not use.
+
+### Non-local blocks
+
+A non-local `partial impl` block is a hard error, under the same rules that the [`non_local_definitions`](https://doc.rust-lang.org/rustc/lints/listing/warn-by-default.html#non-local-definitions) lint applies to other impls. A block inside a function body, for example, is accepted only if the trait or the type is also local to that body:
+
+```rust
+fn example() {
+    partial impl ExampleMethods for Example { /* … */ } // error: non-local `partial impl`
+}
+```
+
+For normal impls this is a lint, because existing code relies on non-local impls. `partial impl` is new syntax, so there is no existing code to break, and neither readers nor tools have to search function bodies for missing parts of an impl.
+
+As in the lint, a block inside a module-level `const _: () = { /* … */ };` is accepted, because derives commonly use that pattern.
 
 ### Inherent impls
 
@@ -346,7 +400,7 @@ The work could be split into these steps:
 
 1. Parse `partial impl` behind a feature gate, and reject it on inherent impls.
 2. Group the blocks, and use the groups in the queries above.
-3. Check signatures and `unsafe` for each block, but missing items (E0046) once for each group. Add a check for items repeated across blocks, because E0201 is reported during name resolution, which sees one block at a time.
+3. Check signatures and `unsafe` for each block, but missing items (E0046) once for each group. Add a check for items repeated across blocks, because E0201 is reported during name resolution, which sees one block at a time. Reject non-local blocks, with the logic of the existing lint.
 4. Record the groups in crate metadata, so that dependent crates can find items from every block.
 5. Update rustdoc, rust-analyzer, rustfmt and Clippy.
 
@@ -363,19 +417,21 @@ By limiting the effect to **when and where impl blocks are merged**, the proposa
 
 **Mitigation:**
 
-Inherent impls can already be placed in any module of the crate, so this risk is not new. It is greater for trait impls, though: today, a method that does not appear in the impl is known to use the trait's default, and with partial impls the reader has to check the other blocks. The `partial` keyword signals this. An opt-in lint could also require all blocks of a logical impl to be in the same module.
+Inherent impls can already be placed in any module of the crate, so this risk is not new. It is greater for trait impls, though: today, a method that does not appear in the impl is known to use the trait's default, and with partial impls the reader has to check the other blocks. The `partial` keyword signals this, and making non-local blocks an error means that only module-level code has to be checked. A stricter limit on where blocks can be placed is an [unresolved question](#unresolved-questions).
 
-- Encourage lints (e.g., `too_many_partial_impls`, `impls_not_cohesive`).
+- Lints (e.g., `too_many_partial_impls`, `impls_not_cohesive`) can discourage excessive splitting. They help readers, but do not simplify the compiler or other tools, which must still support everything the language accepts.
 
 - Tools and style guides can define best practices.
 
-- rustfmt, rust-analyzer, and IDE integrations can show the synthesized full impl for clarity.
+- rustdoc and IDE integrations could show the synthesized full impl for clarity.
 
 ### 2. Tooling Support Requirements
 
-**Concern:** Error diagnostics and navigation may suffer without tool support.
+**Concern:** Tools have more work to do to find every part of an implementation. An IDE may need all the blocks to show a type hint that depends on an associated type, or to know whether a method uses the trait's default. Impls that can be placed far from their type and trait are already a concern today ([rust-lang/rust#65516](https://github.com/rust-lang/rust/issues/65516)), and this proposal lets them be split further.
 
-**Mitigation:** Partial impl aggregation is conceptually similar to existing analysis passes (macro expanded grouping, trait lookup). Tooling APIs already surface semantics that can be repurposed; incremental updates to rust-analyzer and rustdoc should be expected alongside adoption.
+Diagnostics for missing items are also harder to provide in an editor. In the [discussion of this RFC](https://github.com/rust-lang/rfcs/pull/4045#discussion_r5077469596), a member of the rust-analyzer team said that rust-analyzer might never implement them for partial impls. The error would still come from rustc, through `cargo check`, but that is not the same as native support in the editor.
+
+**Mitigation:** Non-local blocks are a hard error, which the same rust-analyzer team member [confirmed](https://github.com/rust-lang/rfcs/pull/4045#discussion_r5089849799) is enough for rust-analyzer to support the feature. Apart from diagnostics, finding the blocks is then not harder for rust-analyzer than for rustc, since impls can already be in a different module from their type and trait. Requiring all blocks to be in the same module would make the diagnostics easier too, but it would exclude the platform modules shown in the motivation.
 
 ### 3. Coherence and Model Complexity
 
@@ -398,13 +454,24 @@ Inherent impls can already be placed in any module of the crate, so this risk is
 
 - Applying an attribute macro to the impl block, which can insert methods into it. This works today with procedural macros. The macro does not see the type definition, and the handwritten methods must still be in one block.
 
-- Delegation ([rust-lang/rfcs#3530](https://github.com/rust-lang/rfcs/pull/3530), open, with an unstable implementation as `fn_delegation`). `reuse other_module::method;` inside an impl removes the repeated signature, so it covers most of the need to move method bodies to other modules. The impl must still list or glob the delegated items in one place, and it cannot receive items from a derive. The two features could coexist.
+- Delegation ([rust-lang/rfcs#3530](https://github.com/rust-lang/rfcs/pull/3530), open, with an unstable implementation as `fn_delegation`). `reuse other_module::method;` inside an impl removes the repeated signature, so it covers most of the need to move method bodies to other modules. There must still be one central impl. It has to name each method taken from a module, because globs can refer only to traits, and it has to define all the associated types and constants, which cannot be delegated. It also cannot receive items from a derive.
 
 - Specialization ([RFC 1210](https://rust-lang.github.io/rfcs/1210-impl-specialization.html), unstable). A blanket `default impl` can supply some items and a more specific impl the others. It cannot split an implementation between two impls with the same header, which still conflict.
 
 - Supertrait `auto impl` ([rust-lang/rfcs#3851](https://github.com/rust-lang/rfcs/pull/3851), open, and an accepted [2026 project goal](https://goals.rust-lang.org/2026/supertrait-auto-impl.html)). It would make it easier to move items of a trait to a new supertrait without breaking implementers. It addresses how a trait is defined, while partial impl blocks address how one implementation is written.
 
-- Naming the impl header and reusing the name in other blocks, as suggested on Internals. This avoids repeating long headers, but needs new syntax for naming an impl. It could be added later.
+- Naming the impl header once and having each block refer to that name, as suggested on Internals:
+
+  ```rust
+  impl<T: Ord> Trait for Type<T> as MyImpl;
+
+  partial impl MyImpl { /* … */ }
+  partial impl MyImpl { /* … */ }
+  ```
+
+  There would be no headers to compare or repeat, and some cases rejected by this RFC could become possible. However, it needs new syntax and a central declaration, and a derive would have to know the name. The derive could document a fixed name, which might collide with another one, or receive the name as an argument.
+
+If delegation and supertrait `auto impl` were both available, they would cover part of this motivation, especially for authors who control the trait. Partial impl blocks would still help when the trait belongs to another crate, when no central impl is wanted, and when a derive provides part of an impl. The three are complementary: `auto impl` changes how a trait is defined, delegation removes forwarding code, and partial impl blocks change where an impl is written.
 
 None of these fully address the ergonomic problem of realistic large impl bodies without either semantic tradeoffs or additional complexity.
 
@@ -412,9 +479,17 @@ None of these fully address the ergonomic problem of realistic large impl bodies
 
 Without a marker, a reader could not tell whether an impl is complete, and two accidental implementations could be merged silently instead of being rejected. An attribute such as `#[partial]` would also work, but the marker changes the meaning of the block, and a contextual keyword states that more directly. One objection raised on Internals is that inherent impls can be split without a keyword, so requiring one here may confuse learners.
 
+### Why only trait impls?
+
+This proposal does not imply a `partial struct`. In a trait impl, the trait is still the complete list of what must exist, so the compiler can check the blocks against it, and a reader has one place to look. A struct definition is itself that list. If it were split, no single place would show all the fields. Fields can also already be grouped in another struct.
+
 ### Why crate scope?
 
 Restricting blocks to the module of the type would limit scattering, but Rust does not restrict where other impls are placed within a crate. The scope cannot be wider than a crate, because the compiler must see every block to check that the implementation is complete.
+
+Requiring a single module would be simpler for tools and would keep the blocks together, but it would prevent splitting an impl across modules, which is one of the main reasons for this feature. An intermediate option is to allow blocks only in one module and its child modules, which still supports the platform modules example.
+
+Another option, suggested on Internals, is to state the scope in the syntax, similar to `pub(...)`: `partial impl` for the current module, `partial(super) impl`, `partial(crate) impl` or `partial(a::b::c) impl`. Spreading blocks would then be an explicit choice, visible to readers and tools. It is not proposed here, to keep the feature simple.
 
 ### Could this be a library or macro?
 
@@ -437,7 +512,7 @@ Code that needs this keeps using forwarding methods or macros. Nothing becomes i
 ## Prior art
 [prior-art]: #prior-art
 
-- **C#** has [partial types](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/classes-and-structs/partial-classes-and-methods). Every part must use the `partial` keyword and be in the same assembly, the same rules proposed here. The documentation presents separating generated code from handwritten code as a main use, which matches the derive use case.
+- **C#** has [partial types](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/classes-and-structs/partial-classes-and-methods). Every part must use the `partial` keyword and be in the same assembly, similar to the rules proposed here. It is a precedent for the syntax and for mixing generated and handwritten code, which its documentation presents as a main use. The motivation is otherwise different. C# needs `partial` to split the methods of a class across files, while Rust already allows several inherent impls and a separate impl for each trait. The gap addressed here is smaller: splitting the impl of a single trait.
 
 - **Swift** lets an [extension](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/protocols/#Declaring-Protocol-Adoption-with-an-Extension) declare that a type conforms to a protocol when its existing members already meet the requirements, so those members do not have to be written together with the conformance.
 
@@ -454,11 +529,12 @@ Code that needs this keeps using forwarding methods or macros. Nothing becomes i
 - How do attributes on one block, such as `#[doc]` or `#[diagnostic::do_not_recommend]`, apply to the logical impl?
 - How should rustdoc order and link items that come from different blocks?
 - If one block defines an associated type as `impl Trait` (unstable), can a method in another block determine the hidden type?
-- Should there be a lint for blocks in different modules, and should it be in rustc or Clippy?
+- Should the placement of blocks be limited further, for example to one module and its child modules, or to a single module? This RFC proposes the whole crate. A limit could be relaxed after stabilization, but adding one later would break code. If there is no limit, should there be a lint for blocks in distant modules, and should it be in rustc or Clippy?
+- Is comparing bounds as a set practical in the compiler, and is it good enough when a derive adds bounds, or are named impl headers a better solution? The comparison has not been prototyped.
 
 ## Future possibilities
 [future-possibilities]: #future-possibilities
 
 - Derives that generate only part of a trait implementation could become common practice.
 - An attribute such as `#[overwritable]`, suggested on Internals, could let a macro generate an item that a handwritten block may replace. It is excluded here because this proposal never chooses between two definitions.
-- Named impl headers could avoid repeating long generic headers.
+- If they are not adopted in this RFC, named impl headers could be added later, to avoid repeating long generic headers.
